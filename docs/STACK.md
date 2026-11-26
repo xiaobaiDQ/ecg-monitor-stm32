@@ -1,29 +1,31 @@
 # 技术栈与架构决策（STACK & ADR）
 
-> **选择原则**：主流、文档丰富、对中档高性价比编码模型最友好、类型约束强（用编译器和契约兜住便宜模型的幻觉）。
+> 本项目为嵌入式固件（STM32F103C8T6）+ 电脑端上位机（Python + `bleak`）双端协作项目，依据 [便携式心电监测装置-工程实施方案-v2.md](../便携式心电监测装置-工程实施方案-v2.md) 方案 B 冻结。
 
-## 1. 默认推荐技术栈（全栈 TypeScript）
-| 层 | 默认选型 | 理由（针对多模型协作优化） |
+## 1. 嵌入式工具链与本机探测结果（2026-11-26 实测）
+
+| 项 | 选型 / 本机路径 | 用途与说明 |
 |---|---|---|
-| 语言 | TypeScript（前后端统一，开启 `strict: true`） | 强类型能让 L2 编码模型的字段拼写/类型错误在 `lint` 阶段直接暴露 |
-| 前端 | React + Vite（需 SSR/SEO 时换 Next.js） | AI 训练语料最充足，组件生成准确率高 |
-| 后端 | Node.js + Fastify 或 Hono / NestJS | 结构清晰、易与 OpenAPI / Schema 校验结合 |
-| 数据库 | PostgreSQL（早期极简原型可用 SQLite） | 通用可靠 |
-| 数据库迁移与访问 | `db/migrations/*.sql`（可配合 Drizzle / Prisma / dbmate） | 迁移文件统一落盘到 `db/migrations/`，兼顾可追溯性与类型安全 |
-| 接口契约 | `contracts/openapi.yaml` + 自动生成前端类型/客户端 | L1 模型定好契约后，前后端 L2 模型各自照契约写代码，零沟通损耗 |
-| 本地运行 | Docker Compose（共享基础 DB + Worktree 环境变量隔离端口） | 避免 Orca 多 Worktree 同时启动时端口与容器冲突 |
-| 质量门禁 | `make check` / `./scripts/run.ps1 check` | 确定性关卡（Lint + Typecheck + Test + Contract Check） |
+| 目标芯片 | `STM32F103C8T6` (Cortex-M3, 64 KB Flash, 20 KB SRAM) | 裸机前后台 + `SysTick`，禁用动态内存，编译须开 `-Os` 并核查 `.map` |
+| 主力固件 IDE（老板倾向） | **Keil MDK (uVision)**：`E:\Prog\keil\UV4\UV4.exe`（含 `ARMCLANG`、`STLink`） | 后续真机工程编译与烧录（命令行：`UV4.exe -b <project>.uvprojx -o build.log`） |
+| 备选/参考交叉工具链 | `arm-none-eabi-gcc`（`E:\Prog\STM32CubeIDE_2.1.1\...`）、`IAR 9.32`（`E:\Prog\IAR_9.32`） | `Monitoring_Lora` 参考工程为 STM32CubeMX 6.15.0 + STM32 HAL + IAR |
+| 主机端 C 单测编译器 | **MinGW-w64 GCC**：`E:\DevTools\mingw64\bin\gcc.exe` + `CMake` (`E:\DevTools\CMake\bin\cmake.exe`) | 用于脱离硬件直接编译并运行 `firmware/services` 纯 C 算法/协议/状态机单元测试 |
+| 烧录工具（仅登记，严禁未经确认执行） | ST-Link via Keil MDK / STM32CubeProgrammer | 真机烧录属物理硬件红灯，必须经确认后执行 |
 
-## 2. 可替换方案
-- **Python 后端**：FastAPI + Pydantic + Alembic/SQL（导出或校验 `contracts/openapi.yaml`）
-- **Go 后端**：Gin / Echo + sqlc + `db/migrations/*.sql`
+## 2. 上位机技术栈
 
----
+| 项 | 选型 / 本机路径 | 说明 |
+|---|---|---|
+| 运行环境 | Python 3.10+（本机 `E:\Env\miniconda3\python.exe`） | 跨平台桌面工具 |
+| BLE 客户端 | `bleak` | 扫描 `HC-08` 前缀设备、订阅 Notify 特征 |
+| 绘图与数据 | `pyqtgraph` 或 `matplotlib`、`numpy`（可选） | 250 SPS 实时波形（10 s 窗）+ CSV 导出 + SD `.ECG` 回放 |
+| 测试 | `pytest` / `unittest` | 协议状态机、CRC-16/MODBUS、SD 块解析与异常流单测 |
 
 ## 3. 架构决策记录（轻量 ADR）
-> 无需单独建目录水文档；凡是重要技术选型或破坏性变更，由架构师/GM 在下表追加一条（保持 1~3 句话说清原因与影响）。
 
 | 编号 | 日期 | 状态 | 关联任务 | 决策内容与原因 | 放弃的备选方案 |
 |---|---|---|---|---|---|
-| ADR-001 | 2026-11-23 | 已采纳 | INIT | 采用“L1 强模型定契约/审核心 + L2 高性价比模型写业务代码 + 2 次失败即停止并交 GM 判断”的分级调度策略，兼顾成本与质量 | 全程使用昂贵旗舰模型（成本高）或全程使用小模型（架构易跑偏） |
-| ADR-002 | 2026-11-23 | 已采纳 | INIT | 数据库迁移并入 `backend` 角色统一维护，取消独立 `db` 角色；任务状态改为 `tasks/T-XXX.md` 单任务单文件 | 独立 DB Worktree + 所有人共改 `tasks/board.md`（并行冲突极高） |
+| ADR-001 | 2026-11-23 | 已采纳 | INIT | 采用“L1 强模型定契约/审核心 + L2 高性价比模型写业务代码 + 2 次失败即停止并交 GM 判断”的分级调度策略 | 全程旗舰模型或全程小模型 |
+| ADR-002 | 2026-11-26 | 已采纳 | INIT | 采用 V2 工程方案 B：500 SPS 本地 512 B 块记录、250 SPS BLE 抽点上传、定点简化 Pan-Tompkins、Python/`bleak` 上位机、裸机前后台、英文缩写 OLED | 500 SPS 全量 BLE 上传、RTOS、中文字库、手机 App |
+| ADR-003 | 2026-11-26 | 已采纳 | T-001 | 固件严格分离“硬件无关纯 C 核心（`services/`）”与“板级/外设层（`bsp/`、`drivers/`）”，保证核心算法与协议可用本机 `mingw64 gcc` 离线单测，同时兼容 Keil MDK (`UV4.exe`) 工程组织 | 算法与 HAL 寄存器强耦合导致无板无法测试 |
+| ADR-004 | 2026-11-26 | 已采纳 | T-001 | 参考 `https://github.com/xiaobaiDQ/Monitoring_Lora.git` 的 STM32F103C8T6 HAL / `SYS/` 驱动组织风格，但引脚与外设配置严格以 `docs/hardware/README.md` 为唯一真相源，不混用旧项目引脚 | 直接套用 `Monitoring_Lora` 的软件 I2C (`PB8/PB9`) 与 USART3 引脚 |
