@@ -9,12 +9,12 @@
 
 | ID | 标题 | 角色 | 风险 | 档位 | 依赖（须先合入 `main`） | 任务卡 | 状态 |
 |---|---|---|---|---|---|---|---|
-| T-001 | 搭建 STM32F103 固件分层骨架与纯 C 核心主机单测 | embedded | 黄 | L2 | - | [tasks/T-001.md](./T-001.md) | doing |
-| T-002 | 搭建 Python/bleak 上位机协议状态机与 SD 解析骨架 | backend | 黄 | L2 | - | [tasks/T-002.md](./T-002.md) | doing |
+| T-001 | 搭建 STM32F103 固件分层骨架与纯 C 核心主机单测 | embedded | 黄 | L2 | - | [tasks/T-001.md](./T-001.md) | done |
+| T-002 | 搭建 Python/bleak 上位机协议状态机与 SD 解析骨架 | backend | 黄 | L2 | - | [tasks/T-002.md](./T-002.md) | review |
 
 ## 已验收成果索引（项目长期资产，仅老板确认验收通过后由 GM 追加）
 > 半年后想知道“项目已经能做什么”，先查本表；要查“当时怎么做的”，在 Orca 右侧 `Agent Session History` 按短标题搜回原聊天。
 
 | 日期 | 成果名称（同短标题） | 交付了什么 | 怎么验证的 | 成果入口 / 提交号 |
 |---|---|---|---|---|
-| *(验收通过后追加)* | | | | |
+| 2026-11-26 | 老白·心电 搭建STM32固件骨架与主机单测 | STM32F103 分层固件骨架（`Core`/`bsp`/`drivers`/`config`）、零动态内存纯 C 核心（`crc16_modbus`/`ecg_pipeline`/`hr_detector`/`ble_link`/`record_store`/`alarm`）、Keil MDK 接入指引与 `Monitoring_Lora` 差异对照 | `mingw64 gcc -std=c99 -Wall -Wextra -Werror` 编译与 `tests/firmware/run.ps1` 实测 1830 断言全 PASS（含 V2 7.2 标准帧与 60/90/120 BPM QRS） | `firmware/`、`tests/firmware/`（`98fb547`） |
