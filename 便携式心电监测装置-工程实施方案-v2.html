@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>便携式单导联心电采集与监测系统设计｜工程实施方案</title>
+<style>
+:root{
+  --ink:#18243a; --paper:#f5f8fd; --card:#ffffff; --blue:#426dfa; --blue2:#658cff;
+  --cyan:#52c9d5; --mint:#d9faf1; --warm:#ffbf78; --violet:#d9d3fa;
+  --line:#e4eaf4; --muted:#5b6b85; --code:#0f1b2d; --code-head:#142238;
+  --shadow:0 20px 55px rgba(36,65,117,.09); --r:22px; --max:1440px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;
+  font-size:15px;line-height:1.85;-webkit-font-smoothing:antialiased}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+.skip{position:absolute;left:-9999px;top:0;background:#fff;padding:10px 14px;z-index:99}
+.skip:focus{left:12px;top:12px}
+.topbar{position:sticky;top:0;z-index:20;height:64px;background:rgba(245,248,253,.92);
+  backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.topbar-in{max-width:var(--max);margin:0 auto;height:100%;display:flex;align-items:center;
+  justify-content:space-between;gap:16px;padding:0 28px}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.brand-mark{width:34px;height:34px;border-radius:11px;background:var(--ink);color:#fff;
+  display:grid;place-items:center;flex:none}
+.brand-mark svg{width:20px;height:20px}
+.brand-text{min-width:0}
+.brand-text b{display:block;font-size:14px;letter-spacing:.02em;white-space:nowrap}
+.brand-text span{display:block;font-size:11px;color:var(--muted);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+.top-meta{display:flex;align-items:center;gap:8px;flex:none}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+  background:#fff;border:1px solid var(--line);color:#33476b;font-size:12px;font-weight:600;
+  white-space:nowrap}
+.chip.blue{background:#edf3ff;border-color:#d5e2ff;color:#2f56c9}
+.chip.warm{background:#fff6e7;border-color:#f5dfb6;color:#8a6320;white-space:normal;
+  max-width:100%;line-height:1.45}
+.shell{max-width:var(--max);margin:0 auto;display:grid;grid-template-columns:280px minmax(0,1fr);
+  gap:44px;padding:34px 28px 80px}
+.sidebar{position:sticky;top:92px;align-self:start;max-height:calc(100vh - 120px);
+  overflow:auto;padding-right:6px;scrollbar-width:thin}
+.side-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;
+  box-shadow:0 14px 40px rgba(36,65,117,.06)}
+.side-kicker{font-size:11px;letter-spacing:.15em;color:var(--muted);font-weight:800;margin-bottom:10px}
+.toc{list-style:none;margin:0;padding:0;font-size:13px}
+.toc-h2>a{display:block;padding:6px 8px;border-radius:9px;color:var(--ink);font-weight:650;
+  line-height:1.45}
+.toc-h2>a:hover{background:var(--paper);text-decoration:none}
+.toc ul{list-style:none;margin:0 0 6px 6px;padding:0 0 0 11px;border-left:1px solid var(--line)}
+.toc ul a{display:block;padding:3px 6px;color:var(--muted);font-size:12.5px;line-height:1.55}
+.toc ul a:hover{color:var(--blue);text-decoration:none}
+.side-note{margin-top:14px;font-size:12px;color:var(--muted);line-height:1.7;
+  background:linear-gradient(135deg,#eef4ff,#f9fbff);border:1px solid var(--line);
+  border-radius:14px;padding:12px}
+main{min-width:0}
+.hero{position:relative;overflow:hidden;background:
+  radial-gradient(900px 420px at 92% -8%,rgba(82,201,213,.20),transparent 62%),
+  radial-gradient(720px 380px at 2% 108%,rgba(255,191,120,.24),transparent 60%),
+  linear-gradient(135deg,#ffffff 0%,#f7faff 58%,#eef5ff 100%);
+  border:1px solid var(--line);border-radius:28px;padding:38px 40px;box-shadow:var(--shadow)}
+.hero::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.45;
+  background-image:linear-gradient(rgba(66,109,250,.06) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(66,109,250,.06) 1px,transparent 1px);
+  background-size:34px 34px;mask-image:linear-gradient(120deg,transparent 32%,#000 100%)}
+.hero>*{position:relative;z-index:1}
+.hero-kicker{font-size:11px;letter-spacing:.18em;font-weight:800;color:var(--blue)}
+.hero h1{font-size:34px;line-height:1.28;margin:10px 0 4px;letter-spacing:-.01em;
+  overflow-wrap:anywhere}
+.doc-kind{font-size:20px;font-weight:800;color:var(--blue);margin:0 0 14px}
+.hero-lead{margin:0;max-width:62ch;color:#3f5273;font-size:14.5px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:22px}
+.stat{background:rgba(255,255,255,.86);border:1px solid var(--line);border-radius:16px;
+  padding:13px 15px;min-width:0}
+.stat b{display:block;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
+.stat span{display:block;font-size:11.5px;color:var(--muted);margin-top:3px}
+.notice{margin-top:20px;padding:13px 17px;border-radius:14px;background:#fff8ea;
+  border:1px solid #f3dfba;color:#7a5a1f;font-size:13px;line-height:1.75}
+.mobile-toc{display:none;margin-top:18px}
+.mobile-toc details{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.mobile-toc summary{cursor:pointer;font-weight:700;font-size:14px}
+.mobile-toc .toc{margin-top:10px}
+.article{margin-top:34px}
+.sec{margin:0 0 46px;scroll-margin-top:88px}
+.sec-kicker{font-size:11px;letter-spacing:.17em;color:var(--blue);font-weight:800;margin-bottom:5px}
+.sec h2{font-size:26px;line-height:1.35;margin:0 0 16px;padding-bottom:12px;
+  border-bottom:1px solid var(--line);scroll-margin-top:88px;overflow-wrap:anywhere}
+.sec h3{font-size:18px;line-height:1.5;margin:28px 0 10px;padding-left:12px;
+  border-left:4px solid var(--blue);scroll-margin-top:88px;overflow-wrap:anywhere}
+.sec h4{font-size:15.5px;margin:20px 0 8px;scroll-margin-top:88px}
+.sec p{margin:0 0 12px;overflow-wrap:anywhere}
+.sec strong{color:#0f1b2d}
+.sec em{color:#33476b}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  background:#eef2fa;border:1px solid #e0e7f3;border-radius:6px;padding:1px 5px;
+  font-size:.9em;overflow-wrap:anywhere}
+.code-card{margin:16px 0 22px;border-radius:16px;overflow:hidden;border:1px solid #22324d;
+  background:var(--code);box-shadow:0 16px 40px rgba(15,27,45,.16)}
+.code-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:9px 16px;background:var(--code-head);color:#8fa6c9;font-size:11px;
+  letter-spacing:.13em;font-weight:700}
+.code-head b{color:#cfe0ff;font-weight:700}
+.code-card pre{margin:0;padding:16px 18px;overflow-x:auto;color:#dbe7ff;font-size:13px;
+  line-height:1.68;tab-size:4}
+.code-card pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit;
+  white-space:pre;overflow-wrap:normal}
+.table-wrap{margin:14px 0 22px;overflow-x:auto;border:1px solid var(--line);border-radius:14px;
+  background:#fff;box-shadow:0 8px 24px rgba(36,65,117,.04)}
+.table-wrap:focus{outline:3px solid rgba(66,109,250,.25);outline-offset:2px}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:13.5px}
+thead th{background:#eef4ff;color:#233a63;text-align:left;font-weight:750;
+  padding:11px 12px;border-bottom:1px solid #dbe6f7;white-space:nowrap}
+tbody td{padding:10px 12px;border-bottom:1px solid #edf2fa;vertical-align:top}
+tbody tr:nth-child(even){background:#fbfdff}
+tbody tr:hover{background:#f3f8ff}
+tbody tr:last-child td{border-bottom:0}
+.ta-right{text-align:right}
+.ta-center{text-align:center}
+blockquote{margin:16px 0;padding:12px 16px;border-left:4px solid var(--warm);
+  background:#fffaf1;border-radius:0 12px 12px 0;color:#6b5630}
+blockquote p{margin:0}
+.list{margin:0 0 14px;padding-left:1.45em}
+.list li{margin:5px 0;overflow-wrap:anywhere}
+.toc-card{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 4px}
+.toc-card a{display:block;padding:12px 14px;background:#fff;border:1px solid var(--line);
+  border-radius:12px;color:var(--ink);font-weight:650;font-size:13.5px;line-height:1.5}
+.toc-card a:hover{border-color:#b9cdfa;background:#f7faff;text-decoration:none}
+footer{max-width:var(--max);margin:0 auto;padding:0 28px 50px;color:var(--muted);
+  font-size:12.5px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+footer a{color:var(--muted)}
+@media(max-width:1100px){
+  .shell{grid-template-columns:1fr;gap:0}
+  .sidebar{display:none}
+  .mobile-toc{display:block}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  .topbar-in{padding:0 16px}
+  .brand-text span{max-width:38vw}
+  .shell{padding:20px 16px 60px}
+  .hero{padding:25px 20px;border-radius:22px}
+  .hero h1{font-size:26px}
+  .doc-kind{font-size:18px}
+  .sec h2{font-size:22px}
+  .sec h3{font-size:16.5px}
+  .toc-card{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr 1fr}
+}
+@media(max-width:520px){
+  body{font-size:14.5px}
+  .brand-text b{font-size:13px}
+  .top-meta .chip.blue{display:none}
+  .hero h1{font-size:23px}
+  .stats{grid-template-columns:1fr}
+  .chip{font-size:11.5px}
+  table{min-width:560px}
+  .sec h2{font-size:20px}
+}
+@media print{
+  .topbar,.sidebar,.mobile-toc,.notice{display:none!important}
+  .shell{display:block;padding:0}
+  .hero{box-shadow:none;border:0;padding:0}
+  .hero::after{display:none}
+  .sec{break-inside:avoid}
+  .table-wrap,.code-card,blockquote{break-inside:avoid}
+  body{background:#fff}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l2-5 4 10 2-5h8"/></svg>
+      </span>
+      <span class="brand-text"><b>工程实施方案</b><span>便携式单导联心电采集与监测系统设计</span></span>
+    </div>
+    <div class="top-meta">
+      <span class="chip blue">V2.0</span>
+      <span class="chip">离线阅读版</span>
+    </div>
+  </div>
+</header>
+<div class="shell">
+  <aside class="sidebar" aria-label="章节导航">
+    <div class="side-card">
+      <div class="side-kicker">DOCUMENT MAP</div>
+      <ul class="toc"><li class="toc-h2"><a href="#sec-1">1. 项目范围与设计基线</a><ul><li><a href="#sec-1-1">1.1 已确认功能与约束</a></li><li><a href="#sec-1-2">1.2 方案权衡与选型结论（方案 B）</a></li><li><a href="#sec-1-3">1.3 最小工作闭环</a></li></ul></li><li class="toc-h2"><a href="#sec-2">2. 系统架构与数据流</a><ul><li><a href="#sec-2-1">2.1 总体架构</a></li><li><a href="#sec-2-2">2.2 数据流与职责</a></li><li><a href="#sec-2-3">2.3 双端职责</a></li><li><a href="#sec-2-4">2.4 关键数据契约</a></li></ul></li><li class="toc-h2"><a href="#sec-3">3. 硬件与运行环境选型及资源核算</a><ul><li><a href="#sec-3-1">3.1 主控核算</a></li><li><a href="#sec-3-2">3.2 模拟前端与电极</a></li><li><a href="#sec-3-3">3.3 存储与无线模块</a></li><li><a href="#sec-3-4">3.4 供电与充电核算</a></li><li><a href="#sec-3-5">3.5 RAM 与 Flash 预算</a></li><li><a href="#sec-3-6">3.6 接口占用汇总</a></li></ul></li><li class="toc-h2"><a href="#sec-4">4. 外设连接与配置</a><ul><li><a href="#sec-4-1">4.1 接口分配</a></li><li><a href="#sec-4-2">4.2 ADS1292R 配置</a></li><li><a href="#sec-4-3">4.3 OLED 配置</a></li><li><a href="#sec-4-4">4.4 HC-08 配置</a></li><li><a href="#sec-4-5">4.5 microSD 配置</a></li><li><a href="#sec-4-6">4.6 按键、蜂鸣器与指示灯</a></li><li><a href="#sec-4-7">4.7 电源与地</a></li></ul></li><li class="toc-h2"><a href="#sec-5">5. 软件模块架构</a><ul><li><a href="#sec-5-1">5.1 目录结构</a></li><li><a href="#sec-5-2">5.2 模块职责与接口</a></li><li><a href="#sec-5-3">5.3 关键接口</a></li><li><a href="#sec-5-4">5.4 初始化顺序</a></li><li><a href="#sec-5-5">5.5 中断与主循环模型</a></li></ul></li><li class="toc-h2"><a href="#sec-6">6. 核心功能实现</a><ul><li><a href="#sec-6-1">6.1 心电信号采集</a></li><li><a href="#sec-6-2">6.2 心率检测与显示</a></li><li><a href="#sec-6-3">6.3 心电波形显示</a></li><li><a href="#sec-6-4">6.4 本地数据存储</a></li><li><a href="#sec-6-5">6.5 无线数据传输</a></li><li><a href="#sec-6-6">6.6 心率越限提示</a></li><li><a href="#sec-6-7">6.7 按键交互</a></li><li><a href="#sec-6-8">6.8 电源管理与充电</a></li></ul></li><li class="toc-h2"><a href="#sec-7">7. 通信协议与数据结构</a><ul><li><a href="#sec-7-1">7.1 上行帧格式</a></li><li><a href="#sec-7-2">7.2 校验与示例</a></li><li><a href="#sec-7-3">7.3 电脑端解析状态机</a></li><li><a href="#sec-7-4">7.4 SD 记录格式</a></li><li><a href="#sec-7-5">7.5 电脑上位机实现</a></li><li><a href="#sec-7-6">7.6 送达证据层级</a></li></ul></li><li class="toc-h2"><a href="#sec-8">8. 调度、状态管理与可靠性</a><ul><li><a href="#sec-8-1">8.1 任务周期</a></li><li><a href="#sec-8-2">8.2 状态枚举与优先级</a></li><li><a href="#sec-8-3">8.3 失败分支</a></li><li><a href="#sec-8-4">8.4 看门狗与掉电</a></li><li><a href="#sec-8-5">8.5 缓冲与并发边界</a></li><li><a href="#sec-8-6">8.6 长期运行</a></li></ul></li><li class="toc-h2"><a href="#sec-9">9. 分阶段开发实施步骤</a><ul><li><a href="#stage-0">阶段 0：供电与最小系统</a></li><li><a href="#stage-1">阶段 1：时钟、时基与调试通道</a></li><li><a href="#stage-2">阶段 2：ADS1292R 前端联调</a></li><li><a href="#stage-3">阶段 3：采集数据流与波形显示</a></li><li><a href="#stage-4">阶段 4：心率算法</a></li><li><a href="#stage-5">阶段 5：按键、页面与设置</a></li><li><a href="#stage-6">阶段 6：本地记录与电脑端解析</a></li><li><a href="#stage-7">阶段 7：无线链路与上位机</a></li><li><a href="#stage-8">阶段 8：告警、异常与长稳</a></li></ul></li><li class="toc-h2"><a href="#sec-10">10. 测试验收与排障</a><ul><li><a href="#sec-10-1">10.1 测试矩阵</a></li><li><a href="#sec-10-2">10.2 正常与异常覆盖</a></li><li><a href="#sec-10-3">10.3 排障链路</a></li><li><a href="#sec-10-4">10.4 证据边界</a></li></ul></li><li class="toc-h2"><a href="#sec-11">11. 技术依据</a></li></ul>
+    </div>
+    <div class="side-note">本方案覆盖 11 个章节、12 段代码示例与 16 项测试；所有参数均为拟定值，测试状态为未执行。</div>
+  </aside>
+  <main id="main">
+    
+<section class="hero" aria-labelledby="page-title">
+  <div class="hero-kicker">ENGINEERING PLAN · SINGLE-LEAD ECG</div>
+  <h1 id="page-title">便携式单导联心电采集与监测系统设计</h1>
+  <p class="doc-kind">工程实施方案</p>
+  <p class="hero-lead">本方案覆盖项目范围与设计基线、系统架构与数据流、硬件资源核算、外设连接、软件模块、核心功能、通信协议、可靠性与调度、分阶段实施、测试验收与技术依据。</p>
+  <div class="chips">
+    <span class="chip blue">版本 V2.0</span>
+    <span class="chip warm">拟实施（已选定方案 B；基于用户硬件框图与公开数据手册整理，未连接实物验证）</span>
+    <span class="chip">11 个章节</span>
+    <span class="chip">16 项测试</span>
+    <span class="chip">未实测</span>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>500 SPS · 24 bit</b><span>心电采集基线</span></div>
+    <div class="stat"><b>250 SPS · 20 样本/帧</b><span>无线实时流</span></div>
+    <div class="stat"><b>512 B / 块 · CRC16</b><span>本地记录格式</span></div>
+    <div class="stat"><b>50–120 BPM · 5 BPM 回差</b><span>默认告警区间</span></div>
+  </div>
+</section>
+<div class="notice">本页是《便携式心电监测装置-工程实施方案-v2.md》的离线阅读版，内容与同版本 Markdown 一致；所有参数为拟定值，测试状态为未执行，未连接实物验证。</div>
+
+    <div class="mobile-toc"><details><summary>展开文档目录</summary><ul class="toc"><li class="toc-h2"><a href="#sec-1">1. 项目范围与设计基线</a><ul><li><a href="#sec-1-1">1.1 已确认功能与约束</a></li><li><a href="#sec-1-2">1.2 方案权衡与选型结论（方案 B）</a></li><li><a href="#sec-1-3">1.3 最小工作闭环</a></li></ul></li><li class="toc-h2"><a href="#sec-2">2. 系统架构与数据流</a><ul><li><a href="#sec-2-1">2.1 总体架构</a></li><li><a href="#sec-2-2">2.2 数据流与职责</a></li><li><a href="#sec-2-3">2.3 双端职责</a></li><li><a href="#sec-2-4">2.4 关键数据契约</a></li></ul></li><li class="toc-h2"><a href="#sec-3">3. 硬件与运行环境选型及资源核算</a><ul><li><a href="#sec-3-1">3.1 主控核算</a></li><li><a href="#sec-3-2">3.2 模拟前端与电极</a></li><li><a href="#sec-3-3">3.3 存储与无线模块</a></li><li><a href="#sec-3-4">3.4 供电与充电核算</a></li><li><a href="#sec-3-5">3.5 RAM 与 Flash 预算</a></li><li><a href="#sec-3-6">3.6 接口占用汇总</a></li></ul></li><li class="toc-h2"><a href="#sec-4">4. 外设连接与配置</a><ul><li><a href="#sec-4-1">4.1 接口分配</a></li><li><a href="#sec-4-2">4.2 ADS1292R 配置</a></li><li><a href="#sec-4-3">4.3 OLED 配置</a></li><li><a href="#sec-4-4">4.4 HC-08 配置</a></li><li><a href="#sec-4-5">4.5 microSD 配置</a></li><li><a href="#sec-4-6">4.6 按键、蜂鸣器与指示灯</a></li><li><a href="#sec-4-7">4.7 电源与地</a></li></ul></li><li class="toc-h2"><a href="#sec-5">5. 软件模块架构</a><ul><li><a href="#sec-5-1">5.1 目录结构</a></li><li><a href="#sec-5-2">5.2 模块职责与接口</a></li><li><a href="#sec-5-3">5.3 关键接口</a></li><li><a href="#sec-5-4">5.4 初始化顺序</a></li><li><a href="#sec-5-5">5.5 中断与主循环模型</a></li></ul></li><li class="toc-h2"><a href="#sec-6">6. 核心功能实现</a><ul><li><a href="#sec-6-1">6.1 心电信号采集</a></li><li><a href="#sec-6-2">6.2 心率检测与显示</a></li><li><a href="#sec-6-3">6.3 心电波形显示</a></li><li><a href="#sec-6-4">6.4 本地数据存储</a></li><li><a href="#sec-6-5">6.5 无线数据传输</a></li><li><a href="#sec-6-6">6.6 心率越限提示</a></li><li><a href="#sec-6-7">6.7 按键交互</a></li><li><a href="#sec-6-8">6.8 电源管理与充电</a></li></ul></li><li class="toc-h2"><a href="#sec-7">7. 通信协议与数据结构</a><ul><li><a href="#sec-7-1">7.1 上行帧格式</a></li><li><a href="#sec-7-2">7.2 校验与示例</a></li><li><a href="#sec-7-3">7.3 电脑端解析状态机</a></li><li><a href="#sec-7-4">7.4 SD 记录格式</a></li><li><a href="#sec-7-5">7.5 电脑上位机实现</a></li><li><a href="#sec-7-6">7.6 送达证据层级</a></li></ul></li><li class="toc-h2"><a href="#sec-8">8. 调度、状态管理与可靠性</a><ul><li><a href="#sec-8-1">8.1 任务周期</a></li><li><a href="#sec-8-2">8.2 状态枚举与优先级</a></li><li><a href="#sec-8-3">8.3 失败分支</a></li><li><a href="#sec-8-4">8.4 看门狗与掉电</a></li><li><a href="#sec-8-5">8.5 缓冲与并发边界</a></li><li><a href="#sec-8-6">8.6 长期运行</a></li></ul></li><li class="toc-h2"><a href="#sec-9">9. 分阶段开发实施步骤</a><ul><li><a href="#stage-0">阶段 0：供电与最小系统</a></li><li><a href="#stage-1">阶段 1：时钟、时基与调试通道</a></li><li><a href="#stage-2">阶段 2：ADS1292R 前端联调</a></li><li><a href="#stage-3">阶段 3：采集数据流与波形显示</a></li><li><a href="#stage-4">阶段 4：心率算法</a></li><li><a href="#stage-5">阶段 5：按键、页面与设置</a></li><li><a href="#stage-6">阶段 6：本地记录与电脑端解析</a></li><li><a href="#stage-7">阶段 7：无线链路与上位机</a></li><li><a href="#stage-8">阶段 8：告警、异常与长稳</a></li></ul></li><li class="toc-h2"><a href="#sec-10">10. 测试验收与排障</a><ul><li><a href="#sec-10-1">10.1 测试矩阵</a></li><li><a href="#sec-10-2">10.2 正常与异常覆盖</a></li><li><a href="#sec-10-3">10.3 排障链路</a></li><li><a href="#sec-10-4">10.4 证据边界</a></li></ul></li><li class="toc-h2"><a href="#sec-11">11. 技术依据</a></li></ul></details></div>
+    <article class="article">
+      <blockquote><p>版本：V2.0<br>方案状态：拟实施（已选定方案 B；基于用户硬件框图与公开数据手册整理，未连接实物验证）</p></blockquote><section class="sec" id="h-目录"><div class="sec-kicker">CONTENTS</div><h2 id="h-目录">目录</h2><div class="toc-card"><a href="#sec-1">1. 项目范围与设计基线</a><a href="#sec-2">2. 系统架构与数据流</a><a href="#sec-3">3. 硬件与运行环境选型及资源核算</a><a href="#sec-4">4. 外设连接与配置</a><a href="#sec-5">5. 软件模块架构</a><a href="#sec-6">6. 核心功能实现</a><a href="#sec-7">7. 通信协议与数据结构</a><a href="#sec-8">8. 调度、状态管理与可靠性</a><a href="#sec-9">9. 分阶段开发实施步骤</a><a href="#sec-10">10. 测试验收与排障</a><a href="#sec-11">11. 技术依据</a></div></section><section class="sec" id="sec-1"><div class="sec-kicker">SECTION 01</div><h2 id="sec-1">1. 项目范围与设计基线</h2><h3 id="sec-1-1">1.1 已确认功能与约束</h3><p>本项目沿用用户给出的硬件框图，不更换主控与核心模块。已确认功能如下；状态为 confirmed 的条目必须在介绍文档与本文档中保持一致。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>需求</th><th>功能</th><th>用户可观察的验收行为</th><th>状态</th></tr></thead><tbody><tr><td>REQ-001</td><td>心电信号采集</td><td>贴附电极后连续输出单导联心电样本，采样率 500 SPS</td><td>confirmed</td></tr><tr><td>REQ-002</td><td>心率检测与显示</td><td>屏幕显示心率，信号无效时显示 <code>--</code></td><td>confirmed</td></tr><tr><td>REQ-003</td><td>心电波形显示</td><td>波形页以 1 s 窗口连续滚动</td><td>confirmed</td></tr><tr><td>REQ-004</td><td>本地数据存储</td><td>按键开始/停止记录，生成可回放文件</td><td>confirmed</td></tr><tr><td>REQ-005</td><td>无线数据传输</td><td>电脑端实时收到波形与心率</td><td>confirmed</td></tr><tr><td>REQ-006</td><td>心率越限提示</td><td>越限时蜂鸣器与 LED 提示，可静音</td><td>confirmed</td></tr><tr><td>REQ-007</td><td>按键交互</td><td>三键完成切页、记录、静音、设置</td><td>confirmed</td></tr><tr><td>REQ-008</td><td>电源管理与充电</td><td>USB-C 充电、锂电池供电、3.3 V 输出</td><td>confirmed</td></tr></tbody></table></div><p>不可妥协的约束：</p><ul class="list"><li>主控为 STM32F103C8T6，模拟前端为 ADS1292R，无线模块为 HC-08，显示为 0.96 英寸 I²C OLED，存储为 microSD。</li><li>单板、现成模块、不要求自绘 PCB；调试口保留 SWD。</li><li>使用三电极单导联，不做十二导联，不做医疗诊断。</li><li>装置不增加手机应用、云平台、电量计或额外传感器。</li><li>设计侧重为用户本轮确认的<strong>均衡方案</strong>：在满足全部已确认功能的前提下，兼顾成本、关键性能、实现难度与维护风险。</li></ul><p>主要假设与待确认项：</p><ul class="list"><li>电池容量、充电电流档位、HC-08 出厂波特率与 GATT 服务以实物手册为准。</li><li>电极前端阻容/TVS 具体参数需按 ADS1292R 评估板与实测噪声调整。</li><li>本文档所有阈值、周期均为拟定初值，未经实物测试。</li></ul><h3 id="sec-1-2">1.2 方案权衡与选型结论（方案 B）</h3><p>用户已确认采用<strong>方案 B</strong>，其他候选不再展开。方案 B 不改变用户给定的主控、模拟前端、无线模块与显示方案，只确定软件策略、记录格式与上位机路线。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>决策</th><th>方案 B 采用内容</th><th>选择依据</th><th>取舍</th></tr></thead><tbody><tr><td>采样与上传</td><td>500 SPS 本地记录，250 SPS 抽点上传（20 样本/帧，80 ms）</td><td>保留完整本地数据，同时把 BLE 负载控制在约 0.9 KB/s，为连接间隔波动留出余量</td><td>无线实时流损失一半时间分辨率；离线精读改用 SD 文件</td></tr><tr><td>心率算法</td><td>简化 Pan-Tompkins（带通、微分、平方、积分与自适应阈值）</td><td>对基线漂移和幅度变化更稳健，定点实现可在 F103 上运行</td><td>参数需要标定，运动伪影下仍可能误检，不能宣称医疗级准确率</td></tr><tr><td>记录格式</td><td>512 B 二进制块 + CRC16，160 样本/块</td><td>与 SD 扇区对齐，减少写入次数，可定位坏块</td><td>电脑端必须配套解析脚本</td></tr><tr><td>电脑端</td><td>Python + bleak 上位机</td><td>开发与维护成本最低，能实现通知接收、绘图、记录与丢帧统计</td><td>依赖电脑蓝牙适配器与 Python 运行环境</td></tr><tr><td>调度</td><td>裸机前后台 + SysTick</td><td>2 ms 采样、80 ms 上传、10 Hz 显示与 20 KB RAM 匹配</td><td>需自行保证最坏阻塞时间，用环形缓冲吸收 SD 写卡延迟</td></tr><tr><td>显示字体</td><td>英文缩写 + 数值</td><td>64 KB Flash 无法容纳全中文字库，缩写在小屏上清晰</td><td>界面不够本地化</td></tr></tbody></table></div><p><strong>最终选择</strong>：方案 B 组合，即 500 SPS 采集与本地记录、250 SPS 无线实时流、简化 Pan-Tompkins 心率算法、512 B 块记录、Python/bleak 上位机、裸机前后台调度、英文缩写界面。</p><p>选择理由：均衡方案要求在成本、性能、功能与实施难度之间取折中。方案 B 在成本不增加的前提下保留 500 SPS 的本地证据链，把无线端压到 HC-08 更稳妥的速率；心率算法比固定阈值稳健，又不需要频谱/自相关的计算与验证成本；记录格式与扇区对齐，上位机选择开发成本最低的路线。</p><p>主要取舍代价：无线端只保留 250 SPS 实时流，不能仅凭 BLE 数据做高精度离线分析；心率算法需要实测标定，运动伪影下仍可能误检；SD 文件需要电脑端脚本解析；上位机依赖 Python 与蓝牙适配器。</p><p><strong>影响实施的具体变化</strong>：</p><ul class="list"><li><code>ble_link</code> 增加 2:1 抽点与 20 样本/帧组帧；验收指标为 PC 端 60 s 接收样本数约 15000。</li><li><code>record_store</code> 以 160 样本/块、4 块缓冲写入；验收为掉电后已同步块可解析。</li><li><code>hr_detector</code> 采用定点实现；验收为与 PC 独立算法比对 R 波位置与心率。</li><li>电脑端实现 BLE 通知接收、字节流重组、CRC 校验、波形绘图与 CSV 记录。</li></ul><h3 id="sec-1-3">1.3 最小工作闭环</h3><p>上电 → ADS1292R 初始化并输出 500 SPS 样本 → 主控环形缓冲 → OLED 显示波形 → 心率计算 → 按键开始记录写 SD → BLE 发送实时流 → PC 显示。最小闭环验收以“屏幕有波形、PC 有波形、SD 有文件”三项同时成立为准；告警、导联脱落、断连恢复在闭环之后逐项加入。</p></section><section class="sec" id="sec-2"><div class="sec-kicker">SECTION 02</div><h2 id="sec-2">2. 系统架构与数据流</h2><h3 id="sec-2-1">2.1 总体架构</h3><p>装置采用“模拟前端 + 单主控 + 多个外设”的结构。ADS1292R 负责心电信号的放大与数字化，STM32F103C8T6 负责采样调度、心率计算、显示、存储和无线发送；OLED、按键、蜂鸣器/LED、microSD、HC-08 分别承担显示、交互、提示、记录和无线职责。电脑端是独立的接收端，不参与设备控制。</p><div class="code-card"><div class="code-head"><b>TEXT</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>电极 RA/LA/RL
+   │
+   ▼
+ADS1292R（单导联、500 SPS、24 bit、RLD）
+   │ SPI1 + DRDY
+   ▼
+STM32F103C8T6
+   ├─ 环形缓冲 ─→ 心率检测 ─→ 告警状态机 ─→ 蜂鸣器/LED
+   ├─ 抽点缓冲 ─→ OLED 波形页 / 数据页 / 设置页
+   ├─ 块缓冲   ─→ microSD（FATFS，ECGxxxx.ECG）
+   └─ 帧缓冲   ─→ USART2 ─→ HC-08 ─→ BLE ─→ 电脑上位机</code></pre></div><h3 id="sec-2-2">2.2 数据流与职责</h3><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>环节</th><th>输入</th><th>处理</th><th>输出</th><th>周期/边界</th></tr></thead><tbody><tr><td>采集</td><td>电极差分电压</td><td>ADS1292R 内部 PGA 与 24 位转换</td><td>9 字节采样帧（状态 + 2 通道）</td><td>500 SPS，2 ms</td></tr><tr><td>中断搬运</td><td>DRDY 下降沿</td><td>SPI1 读取 9 字节，取通道 1，换算为 µV</td><td>写入采样环形缓冲</td><td>中断内约 40 µs</td></tr><tr><td>显示</td><td>环形缓冲最新样本</td><td>每 4 点取 1 点形成 125 Hz 显示流</td><td>OLED 帧缓冲</td><td>10 Hz 刷新</td></tr><tr><td>心率</td><td>500 SPS 原始样本</td><td>带通/微分/平方/积分/峰值判定</td><td><code>hr_x10</code>、RR、有效性</td><td>2 s 更新</td></tr><tr><td>记录</td><td>500 SPS 原始样本</td><td>160 样本组成 512 B 块，4 块缓冲</td><td>SD 文件块</td><td>1.28 s 刷盘</td></tr><tr><td>无线</td><td>250 SPS 抽点样本</td><td>20 样本组帧，CRC16</td><td>UART2 字节流</td><td>80 ms/帧</td></tr><tr><td>告警</td><td>心率与有效性</td><td>连续确认、回差、静音</td><td>蜂鸣器/LED、状态标志</td><td>随心率更新</td></tr><tr><td>电脑端</td><td>BLE 通知字节流</td><td>重组、CRC 校验、绘图、记录</td><td>波形、CSV、统计</td><td>连续</td></tr></tbody></table></div><p>数据一致性约定：显示、无线和记录使用同一采样序号 <code>sample_index</code>；心率结果附带最后更新时间，超过 5 s 没有有效 R 波即判无效，不允许把旧心率当实时值继续显示或发送。</p><h3 id="sec-2-3">2.3 双端职责</h3><p>设备端：</p><ul class="list"><li>负责采集、换算、缓冲、心率计算、告警判定、显示、记录和无线发送。</li><li>不依赖电脑端运行；断连时本地功能保持。</li><li>只发送数据，不接收业务命令；设备控制由按键完成。</li></ul><p>电脑端：</p><ul class="list"><li>负责搜索并连接 HC-08、接收通知、按字节流重组帧、CRC 校验。</li><li>负责实时绘图、心率显示、CSV 记录、丢帧与 CRC 错误统计。</li><li>负责解析 SD 文件并回放；SD 文件解析与实时流解析共用同一套样本定义。</li><li>不向设备发送控制命令，也不改写设备状态。</li></ul><h3 id="sec-2-4">2.4 关键数据契约</h3><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>typedef struct {
+    int32_t  uv;        /* 微伏，已按 0.0481 µV/LSB 换算 */
+    uint32_t index;     /* 全局样本序号，从 0 递增 */
+    uint8_t  flags;     /* bit0 电极脱落，bit1 饱和，bit2 保留 */
+} ecg_sample_t;
+
+typedef struct {
+    uint16_t hr_x10;    /* 0.1 BPM；0xFFFF 表示无效 */
+    uint32_t uptime_ms; /* 上电后毫秒数 */
+    uint32_t index;     /* 最新样本序号 */
+    uint8_t  lead_off;  /* 0=正常，1=脱落 */
+    uint8_t  recording; /* 0/1 */
+    uint8_t  alarm;     /* 0=正常，1=偏高，2=偏低，3=静音 */
+    uint8_t  sd_state;  /* 0=空闲，1=记录，2=无卡，3=错误，4=满 */
+} ecg_status_t;</code></pre></div><p>样本换算：ADS1292R 内部参考 2.42 V、增益 6、24 位，满量程约 ±0.403 V，1 LSB 约 0.0481 µV。固件用整数乘法完成换算，避免浮点；显示和协议统一使用 µV，电脑端再换算为 mV。</p></section><section class="sec" id="sec-3"><div class="sec-kicker">SECTION 03</div><h2 id="sec-3">3. 硬件与运行环境选型及资源核算</h2><h3 id="sec-3-1">3.1 主控核算</h3><p>STM32F103C8T6 为 Cortex-M3 内核，主频 72 MHz，64 KB Flash、20 KB SRAM，LQFP48 封装，3.3 V 供电，保留 SWD 调试口。片上提供 2 路 SPI、2 路 I²C、3 路 USART、多个定时器与外部中断，足以覆盖本项目：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>用途</th><th>外设</th><th>说明</th></tr></thead><tbody><tr><td>心电前端</td><td>SPI1</td><td>主机，2.25 MHz，模式 1</td></tr><tr><td>microSD</td><td>SPI2</td><td>主机，≤18 MHz，模式 0</td></tr><tr><td>OLED</td><td>I2C1</td><td>主机，400 kHz</td></tr><tr><td>HC-08</td><td>USART2</td><td>115200 8N1，仅发送</td></tr><tr><td>采样节拍</td><td>EXTI1 + SysTick</td><td>DRDY 中断 + 1 ms 时基</td></tr><tr><td>蜂鸣器/LED</td><td>GPIO</td><td>普通推挽输出</td></tr><tr><td>按键</td><td>GPIO + 定时扫描</td><td>上拉输入，低有效</td></tr></tbody></table></div><p>选择该主控不是性能堆叠，而是用户框图已确定且资源刚好覆盖：20 KB SRAM 能容纳 2 KB 采样环、2 KB SD 缓冲、1 KB 显示帧和约 1.5 KB 心率中间量；64 KB Flash 对裸机应用加 FatFs 偏紧，因此不引入 RTOS、不加载中文字库、不使用动态内存。</p><h3 id="sec-3-2">3.2 模拟前端与电极</h3><p>ADS1292R 为双通道 24 位生物电前端，内置可编程增益放大器、2.42 V 参考、右腿驱动（RLD）与导联脱落检测，支持 125～8000 SPS；模拟电源 2.7～5.25 V，数字电源 1.7～3.6 V，SPI 时钟不超过 4 MHz。本项目只使用通道 1 采集单导联心电，通道 2 关闭或输入短接；呼吸阻抗功能不使用。</p><p>电极连接：</p><ul class="list"><li>LA 接 IN1P，RA 接 IN1N，构成 Lead I 差分输入。</li><li>RL 接 RLD_OUT，作为右腿驱动，参考电平由 RA/LA 平均值产生。</li><li>每路电极输入串联限流电阻、对地并联小电容，并加 TVS/ESD 保护；具体阻容值按 ADS1292R 评估板与实测噪声调整，本文档只给出“拟采用”状态。</li></ul><p>输入饱和与导联脱落由 ADS1292R 状态寄存器反映；固件把状态位转换为 <code>lead_off</code> 与样本 <code>flags</code>，不允许把饱和样本当作有效心电参与心率计算。</p><h3 id="sec-3-3">3.3 存储与无线模块</h3><p>microSD 通过 SPI2 工作在 SPI 模式，初始化阶段降到 400 kHz 以下，识别成功后升到 18 MHz。卡座不带卡检测引脚，插拔状态通过挂载与写入结果判断。SD 写操作有突发电流，卡座附近需要 10 µF + 100 nF 去耦。</p><p>HC-08 为 BLE 4.0 串口透传模块，3.3 V TTL 电平，与 USART2 交叉连接：主控 PA2（TX）接模块 RXD，PA3（RX）接模块 TXD。模块出厂波特率、GATT 服务 UUID、连接间隔以实物手册为准；本项目拟把波特率配置为 115200，电脑端按设备名称搜索并用通知特征接收数据。天线区域禁止铺铜、走线和放置电池，与框图 F 区标注一致。</p><h3 id="sec-3-4">3.4 供电与充电核算</h3><p>电源链路为：USB-C 5 V → TP4056 恒流/恒压充电 → 单节 3.7 V 锂电池 → ME6211 稳压 3.3 V → 3V3_D 与 3V3_A。TP4056 充电电流由 PROG 电阻设定，常见 1.2 kΩ 约对应 1 A 档；实际应按电池容量取不超过 0.5C 的档位，例如 1000 mAh 电池可选 2 kΩ 约 600 mA 档或 4 kΩ 约 300 mA 档。TP4056 没有电源路径管理，边充边用时充电终止判断会受负载影响；模块若不含电池保护，应使用带保护板的电芯。</p><p>ME6211 为 3.3 V、500 mA 低压差稳压器。单节锂电从 4.2 V 放电到约 3.5 V 后，LDO 输入输出压差不足以维持 3.3 V 稳定输出，因此装置的有效工作下限约在电池 3.5 V 附近；装置不显示电量百分比，使用前通过充电指示灯判断。模拟与数字地采用单点连接，3V3_A 经磁珠/RC 与 3V3_D 隔离，具体器件值按实测噪声确定。由于没有电源路径管理，电池过放到 LDO 无法工作的程度时，插入 USB 后需要等待 TP4056 把电池电压充回工作区间，系统才会重新上电。</p><p>功耗估算（拟定，待实测）：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>部分</th><th>典型电流</th><th>说明</th></tr></thead><tbody><tr><td>STM32F103C8T6 @72 MHz</td><td>约 36 mA</td><td>不含外设</td></tr><tr><td>ADS1292R</td><td>约 1 mA</td><td>双通道工作时</td></tr><tr><td>OLED</td><td>约 15～20 mA</td><td>亮度相关</td></tr><tr><td>HC-08</td><td>约 10～20 mA</td><td>连接与发送时</td></tr><tr><td>microSD</td><td>平均约 20 mA，峰值约 100 mA</td><td>写入突发</td></tr><tr><td>LDO 与指示灯</td><td>约 2～5 mA</td><td>—</td></tr><tr><td>合计</td><td>约 85～120 mA</td><td>不含 SD 峰值叠加</td></tr></tbody></table></div><p>按 1000 mAh 电池估算，连续工作约 8～12 小时；该数值只是容量除以电流的粗算，未计入电池老化、温度与峰值，必须在实物上测量。</p><h3 id="sec-3-5">3.5 RAM 与 Flash 预算</h3><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>项目</th><th>预算</th><th>说明</th></tr></thead><tbody><tr><td>采样环形缓冲</td><td>2 KB</td><td>512 样本 × 4 B</td></tr><tr><td>SD 块缓冲</td><td>2 KB</td><td>4 块 × 512 B</td></tr><tr><td>OLED 帧缓冲</td><td>1 KB</td><td>128×64 单色</td></tr><tr><td>心率中间量</td><td>约 1.5 KB</td><td>基线、平滑、微分、积分窗</td></tr><tr><td>BLE/UART 缓冲</td><td>约 1 KB</td><td>发送环 + 帧缓冲</td></tr><tr><td>其他全局量</td><td>约 1 KB</td><td>状态、设置、计数</td></tr><tr><td>栈</td><td>2 KB</td><td>中断嵌套与主循环</td></tr><tr><td>合计</td><td>约 10.5 KB / 20 KB</td><td>不使用堆</td></tr></tbody></table></div><p>Flash 方面，裸机应用、FatFs、OLED 与各驱动预计 45～60 KB；必须开启 <code>-Os</code>，关闭未使用的外设库与 <code>printf</code> 浮点支持，链接后检查 map 文件。若超出 64 KB，优先裁剪 FatFs 配置（关闭长文件名、关闭格式化、<code>FF_FS_TINY=1</code>），而不是删减功能。</p><h3 id="sec-3-6">3.6 接口占用汇总</h3><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>外设</th><th>占用</th><th>余量判断</th></tr></thead><tbody><tr><td>SPI1</td><td>ADS1292R</td><td>独立</td></tr><tr><td>SPI2</td><td>microSD</td><td>独立</td></tr><tr><td>I2C1</td><td>OLED</td><td>独立</td></tr><tr><td>USART2</td><td>HC-08</td><td>独立</td></tr><tr><td>EXTI1</td><td>DRDY</td><td>独立</td></tr><tr><td>GPIO</td><td>3 键、蜂鸣器、LED、ADS 复位/启动</td><td>充足</td></tr><tr><td>SWD</td><td>PA13/PA14</td><td>保留</td></tr><tr><td>ADC</td><td>未使用</td><td>框图无电池分压，暂不分配</td></tr></tbody></table></div><p>ADC 保持空闲是有意为之：框图没有电池电压分压电路，本项目不实现电量显示；若后续增加分压，需要作为一次明确的硬件变更重新评估，不在本次范围内。</p></section><section class="sec" id="sec-4"><div class="sec-kicker">SECTION 04</div><h2 id="sec-4">4. 外设连接与配置</h2><h3 id="sec-4-1">4.1 接口分配</h3><p>引脚分配以用户框图给出的总线归属为准；ADS1292R 的控制脚在框图中未细化，以下为拟定分配，需在原理图阶段复核封装复用。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>功能</th><th>STM32 引脚</th><th>方向</th><th>电平/模式</th><th>状态</th><th>依据</th></tr></thead><tbody><tr><td>ADS1292R CS</td><td>PA4</td><td>输出</td><td>3.3 V 推挽</td><td>拟定</td><td>SPI1 NSS</td></tr><tr><td>ADS1292R SCLK</td><td>PA5</td><td>输出</td><td>2.25 MHz，模式 1</td><td>拟定</td><td>SPI1</td></tr><tr><td>ADS1292R MISO</td><td>PA6</td><td>输入</td><td>浮空/上拉</td><td>拟定</td><td>SPI1</td></tr><tr><td>ADS1292R MOSI</td><td>PA7</td><td>输出</td><td>推挽</td><td>拟定</td><td>SPI1</td></tr><tr><td>ADS1292R DRDY</td><td>PA1</td><td>输入</td><td>下降沿中断</td><td>拟定</td><td>EXTI1</td></tr><tr><td>ADS1292R RESET</td><td>PB0</td><td>输出</td><td>低有效</td><td>拟定</td><td>GPIO</td></tr><tr><td>ADS1292R START</td><td>PA8</td><td>输出</td><td>高有效</td><td>拟定</td><td>GPIO</td></tr><tr><td>ADS1292R CLKSEL</td><td>—</td><td>接 DVDD</td><td>高=内部振荡</td><td>拟定</td><td>手册</td></tr><tr><td>ADS1292R PWDN</td><td>—</td><td>接 DVDD</td><td>高=正常工作</td><td>拟定</td><td>手册</td></tr><tr><td>OLED SCL</td><td>PB6</td><td>输出</td><td>I²C1 400 kHz</td><td>框图已给</td><td>框图 E 区</td></tr><tr><td>OLED SDA</td><td>PB7</td><td>双向</td><td>I²C1 400 kHz</td><td>框图已给</td><td>框图 E 区</td></tr><tr><td>HC-08 RX</td><td>PA2</td><td>输出</td><td>USART2 TX 115200</td><td>框图已给</td><td>框图 F 区</td></tr><tr><td>HC-08 TX</td><td>PA3</td><td>输入</td><td>USART2 RX 115200</td><td>框图已给</td><td>框图 F 区</td></tr><tr><td>HC-08 STATE</td><td>PB1</td><td>输入</td><td>连接状态，高/低有效按模块手册</td><td>拟定</td><td>框图未标注，待实物确认</td></tr><tr><td>microSD CS</td><td>PB12</td><td>输出</td><td>推挽，低有效</td><td>框图已给</td><td>SPI2 NSS</td></tr><tr><td>microSD SCK</td><td>PB13</td><td>输出</td><td>≤18 MHz，模式 0</td><td>框图已给</td><td>SPI2</td></tr><tr><td>microSD MISO</td><td>PB14</td><td>输入</td><td>浮空/上拉</td><td>框图已给</td><td>SPI2</td></tr><tr><td>microSD MOSI</td><td>PB15</td><td>输出</td><td>推挽</td><td>框图已给</td><td>SPI2</td></tr><tr><td>KEY1</td><td>PB5</td><td>输入</td><td>上拉，低有效</td><td>拟定</td><td>框图 D 区</td></tr><tr><td>KEY2</td><td>PB8</td><td>输入</td><td>上拉，低有效</td><td>拟定</td><td>框图 D 区</td></tr><tr><td>KEY3</td><td>PB9</td><td>输入</td><td>上拉，低有效</td><td>拟定</td><td>框图 D 区</td></tr><tr><td>蜂鸣器</td><td>PB10</td><td>输出</td><td>经 NPN 驱动</td><td>拟定</td><td>框图 D 区</td></tr><tr><td>指示灯</td><td>PB11</td><td>输出</td><td>1 kΩ 限流</td><td>拟定</td><td>框图 D 区</td></tr><tr><td>SWDIO</td><td>PA13</td><td>双向</td><td>SWD</td><td>框图已给</td><td>J4</td></tr><tr><td>SWCLK</td><td>PA14</td><td>输入</td><td>SWD</td><td>框图已给</td><td>J4</td></tr></tbody></table></div><p>BOOT0 需要 10 kΩ 下拉，BOOT1（PB2）保持低电平；PA15、PB3、PB4 默认复用为 JTAG，若需使用必须先关闭 JTAG 并保留 SWD，本项目暂不占用。</p><h3 id="sec-4-2">4.2 ADS1292R 配置</h3><p>上电与复位顺序：</p><ol class="list"><li>3V3_A 与 3V3_D 稳定后至少等待 10 ms。</li><li>拉低 RESET 至少 1 µs，再拉高，等待至少 18 个时钟周期（内部 2.048 MHz 下约 9 µs；固件取 1 ms 余量）。</li><li>发送 SDATAC 停止连续读取，随后读写寄存器。</li><li>配置完成后发送 RDATAC，再发送 START（或拉高 START 引脚）。</li></ol><p>寄存器拟用设置：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>地址</th><th>寄存器</th><th>拟用设置</th><th>目的</th></tr></thead><tbody><tr><td>0x01</td><td>CONFIG1</td><td>数据率位段 DR=010，即 500 SPS；其余保持默认</td><td>采样率</td></tr><tr><td>0x02</td><td>CONFIG2</td><td>关闭内部测试信号；按手册保持默认</td><td>正常工作</td></tr><tr><td>0x03</td><td>LOFF</td><td>选择直流导联脱落电流与比较阈值</td><td>电极脱落检测</td></tr><tr><td>0x04</td><td>CH1SET</td><td>增益 6、输入正常电极（0x00）</td><td>心电输入</td></tr><tr><td>0x05</td><td>CH2SET</td><td>通道关闭或输入短接</td><td>未使用通道</td></tr><tr><td>0x06</td><td>RLD_SENSP</td><td>使能 CH1P 参与右腿驱动平均</td><td>RLD 参考</td></tr><tr><td>0x07</td><td>RLD_SENSN</td><td>使能 CH1N 参与右腿驱动平均</td><td>RLD 参考</td></tr><tr><td>0x08</td><td>LOFF_SENSP</td><td>使能 CH1P 导联脱落检测</td><td>脱落检测</td></tr><tr><td>0x09</td><td>LOFF_SENSN</td><td>使能 CH1N 导联脱落检测</td><td>脱落检测</td></tr><tr><td>0x0A/0x0B</td><td>LOFF_STATP/N</td><td>只读</td><td>读取脱落状态</td></tr><tr><td>0x0D/0x0E</td><td>RESP1/RESP2</td><td>不使用呼吸阻抗，保持默认或关闭</td><td>—</td></tr></tbody></table></div><p>具体位定义、脱落电流档位与阈值必须以 TI ADS1292R 数据手册为准；表中只冻结功能意图，不把未核实的十六进制值写成既定事实。上电后先读 ID 寄存器，与手册值比对，不匹配则进入 <code>AFE ERR</code> 状态并停止采集。</p><p>SPI 参数：主机、8 位、MSB 先出、模式 1（CPOL=0，CPHA=1）、时钟 2.25 MHz（72 MHz / 32），不超过 4 MHz。DRDY 为低电平时读取 9 字节：1 字节状态 + 3 字节通道 1 + 3 字节通道 2；读取必须在下一个 DRDY 到来前完成，否则丢弃该样本并置溢出标志。</p><h3 id="sec-4-3">4.3 OLED 配置</h3><p>OLED 为 SSD1306 兼容的 128×64 单色屏，I²C 地址 0x3C（7 位），总线 400 kHz。初始化按厂商常用序列：关闭显示、设置时钟分频、复用率 0x3F、显示偏移 0、起始行 0、使能电荷泵、水平寻址、段重映射、COM 扫描方向、COM 引脚配置、对比度、预充电周期、VCOMH、开显示。整帧刷新约 1 KB，10 Hz 刷新时总线占用约 25%，不与其他 I²C 设备共享。</p><h3 id="sec-4-4">4.4 HC-08 配置</h3><p>USART2 配置为 115200 8N1、仅发送、DMA 发送 + 环形缓冲。HC-08 的出厂波特率与 AT 指令集以实物手册为准；若出厂不是 115200，先用 USB 转串口按手册改为 115200，再接入主控。模块名称建议改为可识别的固定前缀，电脑端按名称过滤扫描。</p><p>BLE 侧只使用“设备 → 电脑”的通知方向；服务与特征 UUID 以扫描结果为准（HC-08 常见为串口透传类服务），电脑端遍历服务，找到具备 notify 属性的特征并订阅。模块的连接间隔、单包有效载荷与吞吐在实物上测量，不能按理论值宣称。</p><h3 id="sec-4-5">4.5 microSD 配置</h3><p>SPI2 模式 0，初始化阶段时钟 ≤400 kHz，完成 CMD0、CMD8、ACMD41、CMD58 流程后切换到 18 MHz。使用 FatFs 的短文件名配置（<code>FF_USE_LFN=0</code>、<code>FF_FS_TINY=1</code>、<code>FF_MAX_SS=512</code>、关闭格式化与只读），卡需预格式化为 FAT32。CS 加上拉，卡座电源加 10 µF + 100 nF 去耦；写卡期间避免同时进行大电流无线发射的极端叠加，必要时在软件上错开。</p><h3 id="sec-4-6">4.6 按键、蜂鸣器与指示灯</h3><p>三个按键均为低有效，内部上拉，按下接地；固件 20 ms 消抖，短按小于 800 ms，长按大于等于 800 ms。蜂鸣器采用有源蜂鸣器，经 NPN 三极管（如 S8050）驱动，基极串 1 kΩ，蜂鸣器两端并联续流二极管；若使用自带驱动的小型有源蜂鸣器，可直接由 GPIO 驱动，但需核算电流不超过引脚上限。指示灯串 1 kΩ 限流，高电平点亮。</p><h3 id="sec-4-7">4.7 电源与地</h3><p>USB-C 只取 5 V 与 GND，CC 引脚按受电设备配置下拉，数据脚不参与通信。TP4056 的 PROG 电阻按电池容量选择，充电指示由模块 LED 表达。ME6211 输入端与输出端各放 1 µF 与 10 µF 电容；3V3_A 经磁珠或小电感与 3V3_D 隔离，ADS1292R 的 AVDD 与 DVDD 分别去耦。AGND 与 DGND 在 ADS1292R 下方单点连接，电极输入区域远离数字走线与无线天线。</p></section><section class="sec" id="sec-5"><div class="sec-kicker">SECTION 05</div><h2 id="sec-5">5. 软件模块架构</h2><h3 id="sec-5-1">5.1 目录结构</h3><div class="code-card"><div class="code-head"><b>TEXT</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>Core/
+  main.c
+  system_stm32f10x.c
+bsp/
+  bsp_clock.c / bsp_clock.h
+  bsp_gpio.c / bsp_gpio.h
+  bsp_spi.c / bsp_spi.h
+  bsp_i2c.c / bsp_i2c.h
+  bsp_uart.c / bsp_uart.h
+  bsp_tim.c / bsp_tim.h
+drivers/
+  ads1292r.c / ads1292r.h
+  ssd1306.c / ssd1306.h
+  hc08.c / hc08.h
+  sdcard.c / sdcard.h
+middleware/
+  fatfs/
+services/
+  ecg_pipeline.c / ecg_pipeline.h
+  hr_detector.c / hr_detector.h
+  record_store.c / record_store.h
+  ble_link.c / ble_link.h
+  alarm.c / alarm.h
+  ui.c / ui.h
+  settings.c / settings.h
+config/
+  board_config.h</code></pre></div><h3 id="sec-5-2">5.2 模块职责与接口</h3><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>模块</th><th>输入</th><th>输出</th><th>职责</th><th>失败行为</th></tr></thead><tbody><tr><td><code>ads1292r</code></td><td>SPI 命令与寄存器值</td><td>9 字节采样、状态位</td><td>复位、配置、读样本、读脱落状态</td><td>ID 不匹配返回错误并停止采集</td></tr><tr><td><code>ecg_pipeline</code></td><td>原始采样</td><td><code>ecg_sample_t</code> 环形缓冲</td><td>换算、加序号、脱落标志、溢出计数</td><td>溢出置标志并重置心率</td></tr><tr><td><code>hr_detector</code></td><td>500 SPS 样本</td><td><code>hr_x10</code>、RR、有效性</td><td>带通、微分、平方、积分、峰值判定</td><td>5 s 无有效峰置无效</td></tr><tr><td><code>ui</code></td><td>状态与显示样本</td><td>OLED 帧</td><td>三页渲染、状态优先级、设置页交互</td><td>I²C 失败重试后置显示错误</td></tr><tr><td><code>record_store</code></td><td>样本与状态</td><td>SD 文件块</td><td>组块、CRC、写卡、文件命名、fsync</td><td>无卡/写失败/满时停录并上报</td></tr><tr><td><code>ble_link</code></td><td>抽点样本与状态</td><td>UART2 帧</td><td>2:1 抽点、组帧、CRC、发送</td><td>缓冲满丢帧并计数</td></tr><tr><td><code>alarm</code></td><td>心率与有效性</td><td>蜂鸣器/LED、状态</td><td>阈值确认、回差、静音、优先级</td><td>心率无效时不告警</td></tr><tr><td><code>settings</code></td><td>按键事件</td><td>上下限、告警开关</td><td>设置项与边界处理</td><td>掉电恢复默认值</td></tr><tr><td><code>bsp_*</code></td><td>外设寄存器</td><td>驱动接口</td><td>时钟、GPIO、SPI、I²C、UART、定时器</td><td>初始化失败返回错误码</td></tr></tbody></table></div><p>模块之间只通过结构体和函数接口传递数据，不共享可变全局变量；环形缓冲的读写指针用 <code>volatile</code> 声明，中断只写、主循环只读。</p><h3 id="sec-5-3">5.3 关键接口</h3><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>void     ecg_pipeline_init(void);
+bool     ecg_pipeline_push_from_isr(const uint8_t raw[9]);
+bool     ecg_pipeline_pop(ecg_sample_t *out);
+uint32_t ecg_pipeline_overflow_count(void);
+
+void     hr_detector_reset(void);
+void     hr_detector_feed(const ecg_sample_t *s);
+bool     hr_detector_get(uint16_t *hr_x10, uint16_t *rr_ms, bool *valid);
+
+bool     record_store_start(void);
+bool     record_store_feed(const ecg_sample_t *s);
+bool     record_store_stop(void);
+void     record_store_tick(void);
+
+void     ble_link_tick(void);
+void     ble_link_send_status(const ecg_status_t *st);</code></pre></div><h3 id="sec-5-4">5.4 初始化顺序</h3><ol class="list"><li>时钟：HSE 8 MHz 经 PLL 倍频到 72 MHz，APB2 72 MHz、APB1 36 MHz。</li><li>GPIO、SPI1、SPI2、I2C1、USART2、TIM2、EXTI1、IWDG。</li><li>OLED 初始化并显示启动画面。</li><li>ADS1292R 复位、读 ID、写寄存器、RDATAC、START；失败则显示 <code>AFE ERR</code>。</li><li>挂载 SD 卡；失败则显示 <code>NO SD</code>，但继续采集与显示。</li><li>初始化环形缓冲、心率、记录、无线与告警模块。</li><li>启动 SysTick 与 DRDY 中断，进入主循环。</li></ol><h3 id="sec-5-5">5.5 中断与主循环模型</h3><p>DRDY 中断优先级高于 USART2 与 SysTick。中断内只做三件事：读取 9 字节、换算并写入环形缓冲、记录溢出；不做显示、写卡或浮点运算。主循环按时间片处理：</p><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>while (1) {
+    now = millis();
+    if (now - t_sample &gt;= 2)   { t_sample = now; drain_ring(); }
+    if (now - t_display &gt;= 100){ t_display = now; ui_render(); }
+    if (now - t_hr &gt;= 2000)    { t_hr = now; hr_update(); alarm_update(); }
+    if (now - t_ble &gt;= 80)     { t_ble = now; ble_link_tick(); }
+    if (now - t_sd &gt;= 100)     { t_sd = now; record_store_tick(); }
+    if (now - t_key &gt;= 20)     { t_key = now; key_scan(); }
+    if (now - t_status &gt;= 1000){ t_status = now; ble_link_send_status(&amp;g_status); }
+    iwdg_feed();
+}</code></pre></div><p><code>drain_ring()</code> 每次把环形缓冲中的样本分发给心率、显示抽点、记录和无线抽点；单次处理量设上限，避免长时间占用主循环。SD 写卡可能阻塞数十毫秒，环形缓冲容量 1.024 s，足以吸收；若阻塞超过 500 ms，记录溢出计数并继续，不丢当前样本。</p></section><section class="sec" id="sec-6"><div class="sec-kicker">SECTION 06</div><h2 id="sec-6">6. 核心功能实现</h2><h3 id="sec-6-1">6.1 心电信号采集</h3><p>采集由 DRDY 中断驱动。每次中断读取 9 字节，第一字节为状态字，后 6 字节为两个通道的 24 位补码；本项目取通道 1。换算公式为：</p><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>static inline int32_t raw24_to_uv(const uint8_t b[3]) {
+    int32_t code = (int32_t)((uint32_t)b[0] &lt;&lt; 8 | (uint32_t)b[1] &lt;&lt; 16 | (uint32_t)b[2] &lt;&lt; 24) &gt;&gt; 8;
+    return (int32_t)(((int64_t)code * 481) / 10000); /* 0.0481 µV/LSB */
+}</code></pre></div><p>中断服务只做搬运：</p><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>void EXTI1_IRQHandler(void) {
+    if (EXTI_GetITStatus(EXTI_Line1) != RESET) {
+        uint8_t raw[9];
+        ads1292r_read_data(raw);
+        ecg_pipeline_push_from_isr(raw);
+        EXTI_ClearITPendingBit(EXTI_Line1);
+    }
+}</code></pre></div><p>状态字与 LOFF_STAT 寄存器中的导联脱落位由 <code>ecg_pipeline</code> 解析，连续 50 ms 有效才置 <code>lead_off</code>；样本绝对值接近满量程（约 8388600）时置饱和标志。脱落或饱和样本不送入心率算法，但仍写入 SD，保留原始证据。恢复条件为脱落位连续 500 ms 无效。</p><p>右腿驱动由 ADS1292R 内部完成，固件只配置 RLD 相关寄存器；电极前端的阻容与 TVS 属于硬件设计，不在固件中补偿。</p><h3 id="sec-6-2">6.2 心率检测与显示</h3><p>心率算法采用简化 Pan-Tompkins，全部定点运算，输入为 500 SPS 的 µV 样本：</p><ol class="list"><li>基线去除：<code>hp[n] = x[n] - x[n-200]</code>，对应 0.4 s 基线。</li><li>平滑：5 点滑动平均，抑制高频噪声。</li><li>微分：<code>d[n] = (2*lp[n] + lp[n-1] - lp[n-3] - 2*lp[n-4]) / 8</code>，突出 QRS 斜率。</li><li>平方：<code>sq[n] = d[n] * d[n]</code>，使用 64 位中间量。</li><li>积分：75 点滑动求和，对应 150 ms 窗。</li><li>峰值判定：积分值超过自适应阈值且距上一个峰至少 125 ms（不应期，对应最高 240 BPM）时判为 R 波。</li></ol><p>自适应阈值：</p><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>if (is_peak) {
+    spki = spki + (integ - spki) / 4;
+    last_peak = n;
+} else {
+    npki = npki + (integ - npki) / 2;
+}
+threshold = npki + (spki - npki) / 4;</code></pre></div><p>RR 间期取最近 5 个有效值的中位数，有效范围为 250～2000 ms；心率 <code>hr_x10 = 60000 * 10 / rr_ms</code>。心率每 2 s 更新一次；连续 5 s 没有有效 R 波时置 <code>hr_x10=0xFFFF</code>，屏幕显示 <code>--</code>，不允许沿用旧值。显示格式为整数 BPM，超过 999 时显示 <code>---</code>；数据页同时显示最近 RR 间期。</p><p>算法边界：运动伪影、电极接触不良和强电磁干扰都可能造成误检或漏检。本算法只用于日常观察与课程演示，不宣称医疗级准确率；验收时与电脑端独立实现比对 R 波位置，而不是只看 BPM 数字是否“看起来合理”。</p><h3 id="sec-6-3">6.3 心电波形显示</h3><p>显示模块维护 1 KB 帧缓冲，按页渲染。波形页把 500 SPS 样本每 4 点取 1 点，形成 125 Hz、128 点（约 1 s）的显示窗口；新点从右侧进入，旧点左移。纵向按 1 mV 对应 16 像素缩放，超出上下边界的部分截断。刷新率 10 Hz，使用 SSD1306 水平寻址整帧写入。</p><p>三个页面：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>页</th><th>内容</th><th>进入方式</th></tr></thead><tbody><tr><td>P1 波形页</td><td>波形、HR、状态行（REC/BLE/SD/LEAD OFF）</td><td>上电默认</td></tr><tr><td>P2 数据页</td><td>HR、最近 RR、本次样本数、SD 状态、运行时间</td><td>KEY1 短按</td></tr><tr><td>P3 设置页</td><td>告警上限、下限、告警开关、保存提示</td><td>KEY1 再次短按或 KEY2 长按</td></tr></tbody></table></div><p>状态行优先级：导联脱落 &gt; 心率告警 &gt; SD 异常 &gt; 记录中 &gt; 无线状态 &gt; 常规。界面使用英文缩写和数值，不加载中文字库；所有文本由固定字符串表提供，避免运行时格式化浮点。</p><h3 id="sec-6-4">6.4 本地数据存储</h3><p>记录文件采用 <code>ECGxxxx.ECG</code> 命名，启动记录时扫描目录取最大编号加一，范围 0001～9999。文件头 64 字节：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>偏移</th><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td>0</td><td>magic</td><td>4 B</td><td><code>ECG1</code></td></tr><tr><td>4</td><td>version</td><td>u16</td><td>1</td></tr><tr><td>6</td><td>header_len</td><td>u16</td><td>64</td></tr><tr><td>8</td><td>sample_rate</td><td>u32</td><td>500</td></tr><tr><td>12</td><td>start_uptime_ms</td><td>u32</td><td>开始记录时的运行时间</td></tr><tr><td>16</td><td>channel_cfg</td><td>u16</td><td>0x0001 表示通道 1</td></tr><tr><td>18</td><td>gain</td><td>u8</td><td>6</td></tr><tr><td>19</td><td>reserved</td><td>45 B</td><td>置 0</td></tr></tbody></table></div><p>数据块固定 512 字节：magic <code>EB01</code>、块序号、首样本序号、样本数（正常 160）、flags、心率、保留、480 字节样本、CRC16、尾部保留。不足 160 样本的尾块按实际 <code>count</code> 写入，其余样本位置补 0。</p><p>写入策略：样本先进入 4 块（2 KB）缓冲，缓冲满后一次 <code>f_write</code> 写完并 <code>f_sync</code>；停止记录时把尾块写完、<code>f_sync</code>、<code>f_close</code>。按 500 SPS 计算，2 KB 约 1.28 s，因此掉电最多丢失最近约 1.28 s。文件系统使用 FatFs，卡必须为 FAT32；无卡时进入 <code>NO SD</code>，测量、显示和无线继续，每 5 s 重试挂载。写失败重试 3 次，仍失败则停止记录并显示 <code>SD ERR</code>；磁盘满显示 <code>SD FULL</code>。</p><h3 id="sec-6-5">6.5 无线数据传输</h3><p>无线发送从环形缓冲取偶数序号的样本，形成 250 SPS 实时流；每 20 个样本组一帧，每 80 ms 发送一次。帧由 <code>ble_link_build()</code> 生成，写入 UART2 的 DMA 发送环；发送环 512 字节，若剩余空间不足则丢弃最旧的一帧并累加丢帧计数，同时在状态帧置溢出标志。</p><p>HC-08 的 UART 侧按 115200 8N1 配置；模块与主控交叉连接。模块是否提供连接状态引脚以实物为准：若提供，接到 PB1 并把电平转换为 <code>ble_connected</code>；若不提供，设备端只显示“正在发送”的活动状态，实际连接状态以电脑端为准。框图未标注该引脚，因此这一项标记为待实物确认。</p><p>断连时设备不阻塞：发送继续写入 UART 环，模块无连接时数据被丢弃，设备端不影响采集、显示与记录；电脑端在 2 s 无有效帧后提示链路丢失。重连后电脑端重新同步帧头，设备端无需重启。</p><h3 id="sec-6-6">6.6 心率越限提示</h3><p>告警模块消费心率结果与有效性：</p><ul class="list"><li>默认下限 50 BPM、上限 120 BPM，可在 30～180 BPM 内设置；下限至少比上限小 5 BPM。</li><li>心率连续 3 次更新（约 6 s）超出范围才进入告警；心率无效或导联脱落时不告警。</li><li>告警中蜂鸣器按 100 ms 响、400 ms 停的节奏提示，指示灯 5 Hz 闪烁。</li><li>心率回到 <code>[下限+5, 上限-5]</code> 区间后自动解除，回差 5 BPM。</li><li>短按 KEY3 静音 30 s；静音期间不响铃，但状态帧仍携带告警状态；30 s 后若仍越限则重新提示。</li></ul><p>状态枚举为 <code>NORMAL / HIGH / LOW / SILENCED</code>，与 BLE flags 的 bit2（告警）、bit3（静音）对应。该功能只做设备提示，不构成医疗诊断；文档与界面都必须保留这一边界。</p><h3 id="sec-6-7">6.7 按键交互</h3><p>按键扫描每 20 ms 执行一次，使用“稳定计数”消抖：连续 2 次采样一致才更新稳定状态；按下沿开始计时，释放时根据持续时间判定短按或长按。短按小于 800 ms，长按大于等于 800 ms；长按只触发一次，不自动重复，设置页的连续调整由 KEY3 长按后的 200 ms 步进实现。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>按键</th><th>页面</th><th>短按</th><th>长按</th></tr></thead><tbody><tr><td>KEY1</td><td>P1/P2</td><td>下一页</td><td>—</td></tr><tr><td>KEY1</td><td>P3</td><td>下一页</td><td>保存并退出</td></tr><tr><td>KEY2</td><td>P1/P2</td><td>开始/停止记录</td><td>进入设置页</td></tr><tr><td>KEY2</td><td>P3</td><td>切换设置项</td><td>—</td></tr><tr><td>KEY3</td><td>任意</td><td>告警中静音 30 s；P3 当前项 +1</td><td>P3 连续 +1</td></tr></tbody></table></div><p>设置项为告警上限、告警下限、告警开关；数值在边界处停住，不回绕。设置只保存在 RAM，掉电恢复默认值，因为框图没有 EEPROM 或独立参数存储区；若后续需要掉电保存，属于新增硬件/存储设计，需单独确认。</p><h3 id="sec-6-8">6.8 电源管理与充电</h3><p>电源部分以硬件为主：USB-C 5 V 进入 TP4056，TP4056 对单节锂电池恒流充电，达到 4.2 V 后转恒压；ME6211 把电池电压稳压到 3.3 V，分别供给数字与模拟电路。固件不读取电池电压，也不计算电量百分比；充电状态由模块指示灯表达。</p><p>固件在启动时执行自检：配置时钟与外设、读 ADS1292R ID、尝试挂载 SD、初始化 UART，然后用指示灯给出结果（常亮表示正常，慢闪表示无卡，快闪表示前端错误）。通过选项字节使能 BOR 复位，避免电池电压跌落时 MCU 在欠压区运行；看门狗在初始化完成后启动。</p><p>边充边用时，TP4056 的充电终止判断会受负载影响，可能出现充满指示灯反复变化；这是无电源路径管理的已知边界。电池应使用带保护板的电芯，避免过放；ME6211 在电池低于约 3.5 V 时无法维持 3.3 V 稳定输出，装置应在该电压附近停止使用并充电。</p></section><section class="sec" id="sec-7"><div class="sec-kicker">SECTION 07</div><h2 id="sec-7">7. 通信协议与数据结构</h2><h3 id="sec-7-1">7.1 上行帧格式</h3><p>设备通过 UART2 把字节流交给 HC-08，模块以 BLE 通知发送。BLE 通知的单包有效载荷小于帧长，因此电脑端必须按字节流重组，不能假设“一次通知等于一帧”。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>偏移</th><th>长度</th><th>字段</th><th>类型/编码</th><th>说明</th></tr></thead><tbody><tr><td>0</td><td>2</td><td>SOF</td><td><code>AA 55</code></td><td>帧头</td></tr><tr><td>2</td><td>1</td><td>ver_type</td><td>高 4 位版本=1，低 4 位类型</td><td><code>0x11</code> 波形帧，<code>0x12</code> 状态帧</td></tr><tr><td>3</td><td>1</td><td>seq</td><td>u8</td><td>帧序号，0～255 回绕</td></tr><tr><td>4</td><td>1</td><td>count</td><td>u8</td><td>样本数，波形帧 1～20，状态帧 0</td></tr><tr><td>5</td><td>4</td><td>start_index</td><td>u32 LE</td><td>本帧首样本的全局序号</td></tr><tr><td>9</td><td>2</td><td>hr_x10</td><td>u16 LE</td><td>心率×10；<code>0xFFFF</code> 表示无效</td></tr><tr><td>11</td><td>1</td><td>flags</td><td>u8</td><td>见下表</td></tr><tr><td>12</td><td>3×count</td><td>samples</td><td>int24 LE</td><td>微伏值，补码</td></tr><tr><td>12+3n</td><td>2</td><td>crc16</td><td>u16 LE</td><td>CRC-16/MODBUS</td></tr></tbody></table></div><p>帧长固定为 <code>14 + 3 × count</code> 字节；20 样本波形帧为 74 字节，状态帧为 14 字节。</p><p>flags 位定义：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>位</th><th>含义</th></tr></thead><tbody><tr><td>bit0</td><td>电极脱落</td></tr><tr><td>bit1</td><td>正在记录</td></tr><tr><td>bit2</td><td>心率告警中</td></tr><tr><td>bit3</td><td>告警已静音</td></tr><tr><td>bit4</td><td>SD 异常（无卡/写失败/满）</td></tr><tr><td>bit5</td><td>数据溢出（环形缓冲或无线缓冲）</td></tr><tr><td>bit6～bit7</td><td>保留，置 0</td></tr></tbody></table></div><h3 id="sec-7-2">7.2 校验与示例</h3><p>CRC 采用 CRC-16/MODBUS：多项式 0xA001（反射形式），初值 0xFFFF，不取反，覆盖从 <code>ver_type</code> 到 payload 末尾的全部字节。</p><p>合法波形帧示例（count=1，seq=1，start_index=0，心率 72.0 BPM，flags=0x02 记录中，样本 1000 µV）：</p><div class="code-card"><div class="code-head"><b>TEXT</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>AA 55 11 01 01 00 00 00 00 D0 02 02 E8 03 00 2D E9</code></pre></div><p>合法状态帧示例（seq=5，start_index=0x1234，心率 72.0 BPM，flags=0x03 电极脱落+记录中）：</p><div class="code-card"><div class="code-head"><b>TEXT</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>AA 55 12 05 00 34 12 00 00 D0 02 03 D9 21</code></pre></div><p>无效值约定：<code>hr_x10=0xFFFF</code> 表示心率无效；状态帧的 <code>start_index</code> 为当前最新样本序号；波形帧不允许 <code>count=0</code>。接收端遇到未知类型、count 大于 20、CRC 错误或长度不足时丢弃当前候选帧并从下一个字节重新搜索帧头。</p><h3 id="sec-7-3">7.3 电脑端解析状态机</h3><p>电脑端维护一个 256 字节接收缓冲和三个状态：搜索帧头、等待帧体、分发。处理流程：</p><ol class="list"><li>把 BLE 通知数据追加到缓冲。</li><li>在缓冲中查找 <code>AA 55</code>；找不到则保留最后 1 字节，其余丢弃。</li><li>缓冲不足 5 字节时等待；读到 <code>count</code> 后计算 <code>len = 14 + 3*count</code>。</li><li><code>count &gt; 20</code> 或 <code>len &gt; 74</code> 视为非法，丢弃帧头第一字节后重新搜索。</li><li>缓冲不足 <code>len</code> 时等待；足够后校验 CRC。</li><li>CRC 通过则分发，CRC 失败则丢弃帧头第一字节并重新搜索。</li><li>用 <code>seq</code> 与 <code>start_index</code> 统计丢帧与丢样本数；连续 2 s 没有有效帧则标记链路丢失并清空缓冲。</li></ol><p>丢帧统计只用于评估链路质量，不触发设备端重传；协议没有 ACK，理由是心电是连续流，重传旧样本的价值低于继续接收新样本。</p><h3 id="sec-7-4">7.4 SD 记录格式</h3><p>SD 文件由 64 字节文件头和连续 512 字节数据块组成。数据块布局：</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>偏移</th><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td>0</td><td>magic</td><td>4 B</td><td><code>EB01</code></td></tr><tr><td>4</td><td>seq</td><td>u32</td><td>块序号，从 0 递增</td></tr><tr><td>8</td><td>start_index</td><td>u32</td><td>首样本全局序号</td></tr><tr><td>12</td><td>count</td><td>u16</td><td>实际样本数，正常 160</td></tr><tr><td>14</td><td>flags</td><td>u16</td><td>与 BLE flags 同义</td></tr><tr><td>16</td><td>hr_x10</td><td>u16</td><td>块起始心率</td></tr><tr><td>18</td><td>reserved</td><td>10 B</td><td>置 0</td></tr><tr><td>28</td><td>samples</td><td>480 B</td><td>160 × int24 LE</td></tr><tr><td>508</td><td>crc16</td><td>u16</td><td>覆盖 0～507 字节</td></tr><tr><td>510</td><td>reserved</td><td>2 B</td><td>置 0</td></tr></tbody></table></div><p>尾块 <code>count</code> 小于 160，未使用样本位置补 0；CRC 只覆盖头部与有效样本区域还是整块，由实现固定为“覆盖 0～507 字节”，这样补 0 也参与校验，解析端不需要额外分支。电脑端解析时按块读取，校验 CRC，按 <code>start_index</code> 排序，导出 CSV 列：<code>start_index, uv, mv, flags, hr_x10</code>。</p><h3 id="sec-7-5">7.5 电脑上位机实现</h3><p>上位机使用 Python 3.10 及以上、bleak（BLE 客户端）、pyqtgraph 或 matplotlib（绘图）、numpy（可选）。流程：</p><ol class="list"><li>扫描 BLE 设备，按名称前缀过滤 HC-08。</li><li>连接后遍历服务，选择具备 notify 属性的特征，调用 <code>start_notify</code>。</li><li>把通知数据送入 7.3 的解析状态机。</li><li>波形环形缓冲保留最近 10 s，按 250 SPS 绘制；心率与状态显示在侧栏。</li><li>可选把解析结果写入 CSV，并统计帧数、CRC 错误、丢样本数与实际接收速率。</li><li>提供 SD 文件解析入口，按 7.4 的格式读取并回放。</li></ol><p>关键骨架：</p><div class="code-card"><div class="code-head"><b>PYTHON</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>import asyncio
+from bleak import BleakScanner, BleakClient
+
+async def main():
+    dev = await BleakScanner.find_device_by_filter(
+        lambda d, ad: d.name and d.name.startswith("HC-08"), timeout=10.0)
+    async with BleakClient(dev) as client:
+        for service in client.services:
+            for ch in service.characteristics:
+                if "notify" in ch.properties:
+                    await client.start_notify(ch, lambda _, data: feed(data))
+
+asyncio.run(main())</code></pre></div><p>具体服务 UUID、模块名称和连接参数以实物扫描结果为准；如果 bleak 找不到设备，先用厂商工具确认模块可被电脑发现，再排查电脑蓝牙适配器与驱动。上位机只接收数据，不向设备发送控制命令。</p><h3 id="sec-7-6">7.6 送达证据层级</h3><ul class="list"><li>UART DMA 发送完成：只证明数据写入主控发送缓冲。</li><li>HC-08 返回发送完成或模块状态指示：证明模块已接收字节流。</li><li>电脑端收到 BLE 通知：证明空口送达。</li><li>帧 CRC 通过并进入绘图：证明端到端数据有效。</li></ul><p>验收与排障必须按这四层分别判断，不能以“主控调用了发送函数”宣称电脑端已收到。</p></section><section class="sec" id="sec-8"><div class="sec-kicker">SECTION 08</div><h2 id="sec-8">8. 调度、状态管理与可靠性</h2><h3 id="sec-8-1">8.1 任务周期</h3><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>任务</th><th>周期/触发</th><th>最坏执行时间（拟）</th><th>说明</th></tr></thead><tbody><tr><td>DRDY 中断</td><td>2 ms</td><td>约 40 µs</td><td>SPI 读 9 字节并入环</td></tr><tr><td>环形缓冲分发</td><td>2 ms</td><td>约 200 µs</td><td>心率、显示抽点、记录、无线抽点</td></tr><tr><td>显示刷新</td><td>100 ms</td><td>约 25 ms</td><td>I²C 整帧写入</td></tr><tr><td>心率更新</td><td>2000 ms</td><td>约 2 ms</td><td>处理最近 1 s 样本</td></tr><tr><td>告警更新</td><td>2000 ms</td><td>&lt; 1 ms</td><td>状态机</td></tr><tr><td>无线组帧</td><td>80 ms</td><td>约 1 ms</td><td>组 74 字节帧并写 DMA 环</td></tr><tr><td>SD 刷盘</td><td>缓冲满时</td><td>10～100 ms</td><td>写 2 KB 并 fsync</td></tr><tr><td>按键扫描</td><td>20 ms</td><td>&lt; 1 ms</td><td>消抖与长按判定</td></tr><tr><td>状态帧</td><td>1000 ms</td><td>&lt; 1 ms</td><td>14 字节</td></tr><tr><td>看门狗喂狗</td><td>主循环每轮</td><td>—</td><td>2 s 超时</td></tr></tbody></table></div><p>最坏情况下，SD 刷盘阻塞 100 ms，期间环形缓冲最多积累 50 个样本，远小于 512 样本容量；显示与无线延后不超过 100 ms，可以接受。若 SD 卡内部垃圾回收导致阻塞超过 500 ms，记录模块把溢出计数写入状态帧，主循环继续处理最新样本，不因单次写卡失败停摆。</p><h3 id="sec-8-2">8.2 状态枚举与优先级</h3><div class="code-card"><div class="code-head"><b>C</b><span>CODE SAMPLE · 方案示例</span></div><pre><code>typedef enum { SYS_INIT, SYS_RUN, SYS_REC, SYS_FAULT } sys_state_t;
+typedef enum { ALARM_NORMAL, ALARM_HIGH, ALARM_LOW, ALARM_SILENCED } alarm_state_t;
+typedef enum { SD_IDLE, SD_RECORDING, SD_NO_CARD, SD_ERROR, SD_FULL } sd_state_t;</code></pre></div><p>显示优先级从高到低：导联脱落、心率告警、SD 错误/满、无卡、记录中、无线活动、常规。BLE flags 与显示使用同一套状态源，不允许显示“记录中”但协议 flags 未置位。</p><p>告警状态迁移：</p><ul class="list"><li><code>NORMAL → HIGH/LOW</code>：心率连续 3 次更新越限。</li><li><code>HIGH/LOW → NORMAL</code>：心率回到带 5 BPM 回差的区间。</li><li><code>HIGH/LOW → SILENCED</code>：短按 KEY3。</li><li><code>SILENCED → HIGH/LOW</code>：静音 30 s 后仍越限。</li><li>任意状态 → <code>NORMAL</code>：心率无效或导联脱落（进入无效态，不响铃）。</li></ul><h3 id="sec-8-3">8.3 失败分支</h3><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>场景</th><th>判定</th><th>设备行为</th><th>恢复</th></tr></thead><tbody><tr><td>ADS1292R ID 不匹配</td><td>启动读取 ID 失败</td><td>显示 <code>AFE ERR</code>，停止采集，保留 UI</td><td>检查供电/SPI/复位后重启</td></tr><tr><td>电极脱落</td><td>状态位连续 50 ms 有效</td><td><code>LEAD OFF</code>；心率无效；不告警；记录继续并置 flags</td><td>连续 500 ms 正常</td></tr><tr><td>输入饱和</td><td>样本接近满量程</td><td>样本标记饱和，不参与心率</td><td>幅度回到范围</td></tr><tr><td>环形缓冲溢出</td><td>写指针追上读指针</td><td>置溢出标志，重置心率，继续采集</td><td>自动</td></tr><tr><td>无 SD 卡</td><td>挂载失败</td><td><code>NO SD</code>，测量/显示/无线继续</td><td>每 5 s 重试</td></tr><tr><td>SD 写失败</td><td><code>f_write</code> 非 <code>FR_OK</code></td><td>重试 3 次后停录，<code>SD ERR</code>，尝试关闭文件</td><td>换卡或重新开始</td></tr><tr><td>SD 满</td><td><code>FR_DENIED</code>/磁盘满</td><td>停录，<code>SD FULL</code></td><td>换卡或清理</td></tr><tr><td>BLE 断连</td><td>电脑端 2 s 无有效帧</td><td>设备端不阻塞；发送环满则丢帧计数</td><td>重连后继续</td></tr><tr><td>UART 发送环满</td><td>剩余空间 &lt; 帧长</td><td>丢最旧帧，置溢出标志</td><td>自动</td></tr><tr><td>掉电</td><td>电压跌落/BOR</td><td>最多丢 1.28 s；已 fsync 块可解析</td><td>重新上电</td></tr><tr><td>看门狗</td><td>2 s 未喂</td><td>复位</td><td>自动重新初始化</td></tr></tbody></table></div><h3 id="sec-8-4">8.4 看门狗与掉电</h3><p>IWDG 在初始化完成后启动，超时 2 s；喂狗放在主循环末尾，只有所有时间片任务都返回才喂。SD 写卡与 OLED 刷新属于阻塞任务，最坏 100 ms 量级，不会触发看门狗；若出现死循环或 I²C 总线锁死，看门狗复位。</p><p>掉电保护依靠“块写 + fsync”而不是文件系统日志：每 2 KB 同步一次，掉电后文件可能缺少最后 1～2 个块，电脑端按块 CRC 丢弃坏块即可。上电挂载后不自动修复旧文件，避免误改用户数据。</p><h3 id="sec-8-5">8.5 缓冲与并发边界</h3><ul class="list"><li>采样环形缓冲 512 样本，单生产者（中断）单消费者（主循环），无锁，写指针只在中断更新，读指针只在主循环更新。</li><li>SD 缓冲、UART 发送环、显示帧缓冲只由主循环访问，中断不触碰。</li><li>心率算法维护自己的历史缓冲，由主循环在分发时更新，避免与中断共享。</li><li>不使用动态内存，所有缓冲静态分配；不使用递归，避免栈不可预测。</li></ul><h3 id="sec-8-6">8.6 长期运行</h3><p>连续运行 2 h 作为稳定性门槛：观察环形缓冲溢出计数、SD 写入错误、UART 丢帧计数、看门狗复位次数。任何一项非零都要定位；不能以“看起来还在跑”作为通过依据。</p></section><section class="sec" id="sec-9"><div class="sec-kicker">SECTION 09</div><h2 id="sec-9">9. 分阶段开发实施步骤</h2><p>以下阶段按依赖顺序排列；每个阶段只有在“可观察结果”和“验收门槛”都满足后才进入下一阶段。所有状态均为计划，未执行。</p><h3 id="stage-0">阶段 0：供电与最小系统</h3><ul class="list"><li>先决条件：电池、TP4056 模块、ME6211、STM32 最小系统板、万用表。</li><li>操作：连接 USB-C 与电池，测量 3V3_D、3V3_A；烧录 LED 闪烁程序；检查复位与 BOOT0。</li><li>可观察结果：两路 3.3 V 稳定；LED 按 1 Hz 闪烁；SWD 可连接。</li><li>验收门槛：3V3 在 3.2～3.4 V；静态电流在估算范围；无异常发热。</li></ul><h3 id="stage-1">阶段 1：时钟、时基与调试通道</h3><ul class="list"><li>先决条件：阶段 0 通过。</li><li>操作：配置 HSE 8 MHz 与 PLL 72 MHz；配置 SysTick 1 ms；配置 IWDG；用 SWD 观察变量。</li><li>可观察结果：<code>millis()</code> 每秒增加约 1000；IWDG 未误复位。</li><li>验收门槛：连续运行 30 min 无复位；时基误差小于 1%。</li></ul><h3 id="stage-2">阶段 2：ADS1292R 前端联调</h3><ul class="list"><li>先决条件：阶段 1 通过；ADS1292R 模块与电极前端就绪。</li><li>操作：按复位时序初始化；读 ID；写 CONFIG/CH/RLD/LOFF 寄存器；启动连续读取；用逻辑分析仪看 DRDY 与 SPI。</li><li>可观察结果：ID 与手册一致；DRDY 频率 500 Hz；读取的 9 字节随电极信号变化。</li><li>验收门槛：连续 10 min 无丢帧；短路输入时基线稳定；手指接触电极时能看到工频干扰与心电成分。</li></ul><h3 id="stage-3">阶段 3：采集数据流与波形显示</h3><ul class="list"><li>先决条件：阶段 2 通过；OLED 与 I²C 正常。</li><li>操作：实现环形缓冲、样本换算、显示抽点；在波形页绘制 1 s 窗口；用串口或 SWD 输出原始值。</li><li>可观察结果：屏幕出现连续波形，幅度随电极信号变化；转动身体时基线漂移可见。</li><li>验收门槛：波形无断裂；刷新 10 Hz；环形缓冲溢出计数为 0。</li></ul><h3 id="stage-4">阶段 4：心率算法</h3><ul class="list"><li>先决条件：阶段 3 通过；能采集稳定心电。</li><li>操作：实现简化 Pan-Tompkins；用静态心电数据回放调参；与电脑端独立实现比对 R 波位置。</li><li>可观察结果：静息心率稳定显示；运动后心率上升；信号差时显示 <code>--</code>。</li><li>验收门槛：静息 60 s 内与参考算法的心率差不超过 ±5 BPM；R 波位置偏差不超过 50 ms；无持续误报。</li></ul><h3 id="stage-5">阶段 5：按键、页面与设置</h3><ul class="list"><li>先决条件：阶段 3 通过。</li><li>操作：实现三键消抖与长短按；实现 P1/P2/P3 页面；实现设置项边界。</li><li>可观察结果：逐键逐动作符合第 6.7 节表格；设置值不被误改。</li><li>验收门槛：100 次按键操作无错误触发；长按不重复；设置边界正确。</li></ul><h3 id="stage-6">阶段 6：本地记录与电脑端解析</h3><ul class="list"><li>先决条件：阶段 3、4 通过；microSD 与 FatFs 正常。</li><li>操作：实现文件命名、文件头、块组装、CRC、fsync；编写电脑端解析脚本；记录 60 s 并回放。</li><li>可观察结果：生成 <code>ECGxxxx.ECG</code>；电脑端能解析并绘制与屏幕一致的波形。</li><li>验收门槛：块 CRC 全部通过；样本序号连续；掉电测试后已同步块可解析。</li></ul><h3 id="stage-7">阶段 7：无线链路与上位机</h3><ul class="list"><li>先决条件：阶段 6 通过；HC-08 已配置到 115200。</li><li>操作：实现抽点、组帧、UART DMA 发送；电脑端实现扫描、连接、通知订阅、字节流解析、绘图与统计。</li><li>可观察结果：电脑端实时显示波形与心率；断开后 2 s 内提示链路丢失；重连恢复。</li><li>验收门槛：连续 60 s 接收样本数约 15000（允许小于 5% 丢帧）；CRC 错误可定位；上位机不崩溃。</li></ul><h3 id="stage-8">阶段 8：告警、异常与长稳</h3><ul class="list"><li>先决条件：阶段 5、7 通过。</li><li>操作：实现告警状态机与静音；逐项注入电极脱落、无卡、写失败、断连、缓冲溢出；连续运行 2 h。</li><li>可观察结果：各异常按第 8.3 节表格表现；告警触发、回差、静音符合预期。</li><li>验收门槛：告警测试全部通过；2 h 内看门狗复位 0 次、缓冲溢出 0 次；记录文件完整可回放。</li></ul></section><section class="sec" id="sec-10"><div class="sec-kicker">SECTION 10</div><h2 id="sec-10">10. 测试验收与排障</h2><h3 id="sec-10-1">10.1 测试矩阵</h3><p>下表中的“状态”全部为“未执行”，表示当前只有方案，没有任何实物测试结果。执行后应在证据栏填写日期、仪器、原始记录位置。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>编号</th><th>关联需求</th><th>前置条件</th><th>步骤</th><th>预期结果</th><th>证据方式</th><th>状态</th></tr></thead><tbody><tr><td>T-01</td><td>REQ-001</td><td>阶段 2</td><td>读 ADS1292R ID，观察 DRDY</td><td>ID 与手册一致；DRDY 500 Hz</td><td>逻辑分析仪截图</td><td>未执行</td></tr><tr><td>T-02</td><td>REQ-001</td><td>T-01</td><td>贴附电极，记录 60 s 原始数据</td><td>波形可见 QRS；无持续饱和</td><td>原始数据与波形图</td><td>未执行</td></tr><tr><td>T-03</td><td>REQ-002</td><td>T-02</td><td>静息 60 s，与 PC 独立算法比对</td><td>心率差 ≤ ±5 BPM；R 波偏差 ≤ 50 ms</td><td>双端记录对比</td><td>未执行</td></tr><tr><td>T-04</td><td>REQ-002</td><td>T-03</td><td>注入 60/90/120 BPM 模拟序列</td><td>心率跟随；无效段显示 <code>--</code></td><td>注入文件与显示记录</td><td>未执行</td></tr><tr><td>T-05</td><td>REQ-003</td><td>阶段 3</td><td>观察波形页 10 min</td><td>波形连续滚动；无撕裂</td><td>截图/录像</td><td>未执行</td></tr><tr><td>T-06</td><td>REQ-007</td><td>阶段 5</td><td>逐键执行短按/长按/边界</td><td>与 6.7 节表格一致</td><td>操作记录</td><td>未执行</td></tr><tr><td>T-07</td><td>REQ-004</td><td>阶段 6</td><td>记录 60 s，取出卡解析</td><td>文件生成；CRC 全通过；序号连续</td><td>文件与解析日志</td><td>未执行</td></tr><tr><td>T-08</td><td>REQ-004</td><td>T-07</td><td>记录中拔电，重新挂载</td><td>已同步块可解析；最多丢 1.28 s</td><td>文件与解析日志</td><td>未执行</td></tr><tr><td>T-09</td><td>REQ-005</td><td>阶段 7</td><td>PC 连接并观察 60 s</td><td>波形实时；样本数约 15000</td><td>上位机日志</td><td>未执行</td></tr><tr><td>T-10</td><td>REQ-005</td><td>T-09</td><td>拉开距离/遮挡，再恢复</td><td>2 s 内提示断链；重连恢复</td><td>日志与录像</td><td>未执行</td></tr><tr><td>T-11</td><td>REQ-006</td><td>阶段 8</td><td>上限设 110，注入 130 BPM</td><td>连续 3 次更新后响铃/闪灯</td><td>录像与状态帧</td><td>未执行</td></tr><tr><td>T-12</td><td>REQ-006</td><td>T-11</td><td>心率回落到 108，再按 KEY3</td><td>回差内解除；静音 30 s 后复响</td><td>录像与状态帧</td><td>未执行</td></tr><tr><td>T-13</td><td>REQ-009（assumed）</td><td>阶段 8</td><td>运行中拔下电极</td><td><code>LEAD OFF</code>，HR <code>--</code>，不告警；恢复后自动回正常</td><td>录像</td><td>未执行</td></tr><tr><td>T-14</td><td>REQ-004</td><td>阶段 6</td><td>无卡启动；写保护卡；卡满</td><td><code>NO SD</code>/<code>SD ERR</code>/<code>SD FULL</code>，测量继续</td><td>录像与状态帧</td><td>未执行</td></tr><tr><td>T-15</td><td>REQ-008</td><td>阶段 0</td><td>测 3V3_D/3V3_A、充电电流、满载纹波</td><td>电压在 3.2～3.4 V；电流符合 PROG 设定</td><td>万用表/示波器记录</td><td>未执行</td></tr><tr><td>T-16</td><td>全部</td><td>阶段 8</td><td>连续运行 2 h</td><td>看门狗复位 0；溢出 0；文件完整</td><td>运行日志</td><td>未执行</td></tr></tbody></table></div><h3 id="sec-10-2">10.2 正常与异常覆盖</h3><p>正常路径：上电自检 → 波形显示 → 心率更新 → 记录 → 无线 → 停止记录 → 回放。</p><p>异常路径必须逐项覆盖：电极脱落、输入饱和、无 SD、写失败、卡满、掉电、BLE 断连、UART 丢帧、环形缓冲溢出、按键边界、看门狗复位。每项都要有“判定条件、设备表现、恢复条件”，不能只测正常路径。</p><h3 id="sec-10-3">10.3 排障链路</h3><ul class="list"><li>无波形：先看 ADS1292R ID 与 DRDY，再看 SPI 读数据，再看电极与 RLD，最后看显示抽点。</li><li>心率不准：先看原始波形质量，再看带通与积分窗参数，最后与 PC 算法比对 R 波位置。</li><li>记录失败：先看挂载，再看 <code>f_write</code> 返回值与剩余空间，最后看 CRC 与文件头。</li><li>无线无数据：先看 UART2 是否有字节输出，再看 HC-08 是否被电脑发现，再看 notify 订阅与 CRC。</li><li>复位频繁：先看电池电压与 3V3 跌落，再看看门狗喂狗点，最后看 I²C/SPI 是否锁死。</li><li>波形干扰大：先看电极接触与导联线，再看模拟/数字地单点连接与 3V3_A 去耦，最后看无线天线与电池位置。</li></ul><h3 id="sec-10-4">10.4 证据边界</h3><p>本文档没有编译记录、没有连接实物、没有实测数据。所有“预期结果”都是验收目标，不是测试结论。自动静态检查只证明文档结构与边界，不证明电路、协议或算法正确。最终验收需要按 T-01～T-16 在实物上执行并保留原始记录。</p></section><section class="sec" id="sec-11"><div class="sec-kicker">SECTION 11</div><h2 id="sec-11">11. 技术依据</h2><p>本节只列出与实施直接相关、可用于复核的来源。本次运行环境无法访问厂商网站，以下参数按公开数据手册的通用规格整理；具体版本、寄存器位定义、模块固件行为必须以实物随附手册和实测为准，不能把本文档当作已核对的数据手册替代品。</p><div class="table-wrap" role="region" aria-label="数据表格" tabindex="0"><table><thead><tr><th>来源</th><th>用途</th><th>核对状态</th></tr></thead><tbody><tr><td>Texas Instruments《ADS1292/ADS1292R 数据手册》（SBAS502）</td><td>通道数、24 位、内部 2.42 V 参考、增益档、125～8000 SPS、RLD、导联脱落、SPI 时序与寄存器</td><td>按公开资料整理；寄存器位定义与脱落电流档位待实物手册逐项复核</td></tr><tr><td>Texas Instruments ADS1292R 评估板用户指南</td><td>电极前端阻容、TVS、RLD 布局参考</td><td>待获取；前端参数为拟用值</td></tr><tr><td>STMicroelectronics《STM32F103x8/xB 数据手册》（DS5319）</td><td>主频、Flash/SRAM、外设数量、引脚复用、电气参数</td><td>按公开资料整理；封装与引脚复用待原理图复核</td></tr><tr><td>STMicroelectronics《STM32F10x 参考手册》（RM0008）</td><td>SPI/I²C/USART/EXTI/IWDG/BOR 配置</td><td>按公开资料整理</td></tr><tr><td>HC-08 蓝牙 4.0 串口透传模块使用手册（厂商随货资料）</td><td>默认波特率、AT 配置、GATT 服务 UUID、连接状态脚、连接间隔</td><td>待实物核对；本文不写死 UUID 与默认波特率</td></tr><tr><td>NanJing Top Power《TP4056 数据手册》</td><td>4.2 V 充电、PROG 电阻与充电电流关系、CHRG/STDBY 指示、无电源路径</td><td>按公开资料整理；PROG 档位按电池容量在实物上确认</td></tr><tr><td>Microne《ME6211 数据手册》</td><td>3.3 V、500 mA、压差与功耗</td><td>按公开资料整理；低压差行为待实测</td></tr><tr><td>Solomon Systech《SSD1306 数据手册》</td><td>128×64 单色 OLED、I²C 时序、初始化序列</td><td>按公开资料整理；具体屏模组以实物为准</td></tr><tr><td>ChaN《FatFs 通用 FAT 文件系统模块》</td><td>文件系统配置与 API</td><td>按公开资料整理；配置项在工程中冻结</td></tr><tr><td>SD Association《SD 物理层简化规范》（SPI 模式）</td><td>卡初始化、命令与扇区读写</td><td>按公开资料整理；不同品牌卡兼容性待实测</td></tr><tr><td>Pan J., Tompkins W. J.《A QRS Detection Algorithm》（1985）</td><td>心率检测的带通、微分、平方、积分与自适应阈值方法</td><td>方法级参考；本项目为简化定点实现，参数需实测标定</td></tr><tr><td>bleak 项目文档</td><td>Python BLE 客户端、扫描、连接、通知订阅</td><td>按公开资料整理；Windows 适配器兼容性待实测</td></tr></tbody></table></div><p>参数状态说明：</p><ul class="list"><li>已由用户框图确定的连接：SPI1↔ADS1292R、I²C1↔OLED、USART2↔HC-08、SPI2↔microSD、SWD 调试口、3V3_D/3V3_A 与 AGND/DGND 单点连接。</li><li>由本文档拟定的参数：ADS1292R 控制脚分配、按键/蜂鸣器/LED 引脚、采样率 500 SPS、增益 6、250 SPS 无线流、告警阈值与确认次数、块大小与缓冲深度。这些参数在实物联调时可以调整，但调整后必须同步更新设计冻结表、两份文档与测试预期。</li><li>尚需实物确认：HC-08 默认波特率与 GATT 服务、HC-08 是否提供连接状态脚、电池容量与充电档位、SD 卡品牌兼容性、电极前端阻容与 TVS 型号、ADS1292R 寄存器具体位值。</li></ul><p>不使用未经核实的来源：本文档不写具体商品价格、不写供应商承诺、不写“已实测准确率”，也不把厂商宣传语当作性能证据。</p></section>
+    </article>
+  </main>
+</div>
+<footer>
+  <span>内容来源：便携式心电监测装置-工程实施方案-v2.md</span>
+  <span>工程实施方案 · 离线单文件 HTML · 2026-11-18</span>
+</footer>
+</body>
+</html>

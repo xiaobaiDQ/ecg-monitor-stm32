@@ -1,0 +1,38 @@
+# 环境变量与密钥（严禁提交）
+.env
+.env.*
+!.env.example
+
+# 依赖目录
+node_modules/
+.pnp
+.pnp.js
+.venv/
+venv/
+__pycache__/
+
+# 构建产物与缓存
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+.pio/
+cmake-build-*/
+
+# 本地嵌套工作树（严禁误提交）
+.worktrees/
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
