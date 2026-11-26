@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|---|---|
 | T-001 | 搭建 STM32F103 固件分层骨架与纯 C 核心主机单测 | embedded | 黄 | L2 | - | [tasks/T-001.md](./T-001.md) | done |
 | T-002 | 搭建 Python/bleak 上位机协议状态机与 SD 解析骨架 | backend | 黄 | L2 | - | [tasks/T-002.md](./T-002.md) | done |
-| T-003 | 掌上便携心电仪外壳 3D 参数化建模、爆炸图与可打印 STL | blender3d | 黄 | L2 | - | [tasks/T-003.md](./T-003.md) | doing |
+| T-003 | 掌上便携心电仪外壳 3D 参数化建模、爆炸图与可打印 STL | blender3d | 黄 | L2 | - | [tasks/T-003.md](./T-003.md) | done |
 
 ## 已验收成果索引（项目长期资产，仅老板确认验收通过后由 GM 追加）
 > 半年后想知道“项目已经能做什么”，先查本表；要查“当时怎么做的”，在 Orca 右侧 `Agent Session History` 按短标题搜回原聊天。
@@ -20,3 +20,4 @@
 |---|---|---|---|---|
 | 2026-11-26 | 老白·心电 搭建STM32固件骨架与主机单测 | STM32F103 分层固件骨架（`Core`/`bsp`/`drivers`/`config`）、零动态内存纯 C 核心（`crc16_modbus`/`ecg_pipeline`/`hr_detector`/`ble_link`/`record_store`/`alarm`）、Keil MDK 接入指引与 `Monitoring_Lora` 差异对照 | `mingw64 gcc -std=c99 -Wall -Wextra -Werror` 编译与 `tests/firmware/run.ps1` 实测 1830 断言全 PASS（含 V2 7.2 标准帧与 60/90/120 BPM QRS） | `firmware/`、`tests/firmware/`（`98fb547`） |
 | 2026-11-26 | 老白·心电 搭建Python上位机与SD解析骨架 | Python/`bleak` 字节流重组状态机（`AA 55` + `CRC-16/MODBUS`）、SD `.ECG`（64 B `ECG1` + 512 B `EB01`）解析与 CSV 导出、离线 `--mock` 模拟流 CLI | `python -m unittest discover -s tests/pc_host -v` 实测 52 项全 PASS（含 V2 7.2 标准帧、分片粘包与坏块容错），`pc_host mock` 实测通过 | `pc_host/`、`tests/pc_host/`（`57a240e`） |
+| 2026-11-26 | 老白·心电 掌上便携外壳3D建模与渲染 | 方案 A `96×64×28 mm` 掌上圆角上下两层 M3 螺丝壳参数化 `bpy` 脚本、单工作文件 `.blend`、3 件可切片 STL（上盖/底壳/按键帽）与 4 张 1600×1200 多视角/内部爆炸渲染图 | 三件 STL 非流形边为 0、16 组模块穿模 0 处、逐孔贯通自检通过，4 张渲染图经 GM 与小霸总目检验收通过 | `scripts/blender/ecg_enclosure_a.py`、`assets/3d/`（`7646cfc`） |
