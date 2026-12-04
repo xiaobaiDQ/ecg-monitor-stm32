@@ -2,8 +2,8 @@
 
 > **防冲突**：并行 Worktree 中的子 Agent **严禁修改本文件**；验收标准、进展、阻塞与 QA 结论写入各自的 `tasks/T-XXX.md`（模板 [000-template.md](./000-template.md)）。风险等级与模型档位规则见 `AGENTS.md`。
 
-**当前里程碑**：M3 固件外设驱动与 Keil 工程集成（T-004）
-**当前风险 / 阻塞**：无（T-001/T-002/T-003 已合入 `main`；Keil 底板已导入）
+**当前里程碑**：M3 固件外设驱动与 Keil 工程集成（T-004 已合入待补审查；T-005 心电前端改 AD8232 进行中）
+**当前风险 / 阻塞**：T-004 未经独立审查即合入 `main`，待补审；方案文档 V2 仍写 ADS1292R，尚未按 AD8232 修订
 
 状态流转：`todo` → `doing` → `review` → `done`（或 `blocked` / 打回 `todo`）
 
@@ -12,7 +12,8 @@
 | T-001 | 搭建 STM32F103 固件分层骨架与纯 C 核心主机单测 | embedded | 黄 | L2 | - | [tasks/T-001.md](./T-001.md) | done |
 | T-002 | 搭建 Python/bleak 上位机协议状态机与 SD 解析骨架 | backend | 黄 | L2 | - | [tasks/T-002.md](./T-002.md) | done |
 | T-003 | 掌上便携心电仪外壳 3D 参数化建模、爆炸图与可打印 STL | blender3d | 黄 | L2 | - | [tasks/T-003.md](./T-003.md) | done |
-| T-004 | 完整固件驱动 + Keil 工程集成（OLED I2C1/ADS1292R SPI1/HC08 USART2/SD SPI2） | embedded | 黄 | L2 | T-001 | [tasks/T-004.md](./T-004.md) | todo |
+| T-004 | 完整固件驱动 + Keil 工程集成（OLED I2C1/ADS1292R SPI1/HC08 USART2/SD SPI2） | embedded | 黄 | L2 | T-001 | [tasks/T-004.md](./T-004.md) | review（已合入 `6dd182f`，独立审查待补） |
+| T-005 | 心电前端由 ADS1292R 改为 AD8232（ADC 定时采样驱动 + 主循环适配） | embedded | 黄 | L2 | T-004 | [tasks/T-005.md](./T-005.md) | todo |
 
 ## 已验收成果索引（项目长期资产，仅老板确认验收通过后由 GM 追加）
 > 半年后想知道“项目已经能做什么”，先查本表；要查“当时怎么做的”，在 Orca 右侧 `Agent Session History` 按短标题搜回原聊天。
