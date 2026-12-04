@@ -18,9 +18,7 @@
 /* ------------------------------------------------------------------------- */
 /* 采样与协议参数（工程方案 V2 第 1.2 / 6.1 / 6.5 节，拟定初值）              */
 /* ------------------------------------------------------------------------- */
-#define BOARD_ECG_SAMPLE_RATE_HZ    500u    /* ADS1292R 通道 1 采样率 */
-#define BOARD_ECG_GAIN              6u      /* PGA 增益 */
-#define BOARD_ECG_VREF_MV           2420u   /* 内部参考 2.42 V */
+#define BOARD_ECG_SAMPLE_RATE_HZ    500u    /* AD8232 定时采样率（500 SPS） */
 #define BOARD_BLE_DECIMATION        2u      /* 500 SPS -> 250 SPS */
 #define BOARD_BLE_FRAME_SAMPLES     20u     /* 每帧 20 样本，80 ms */
 #define BOARD_BLE_STATUS_PERIOD_MS  1000u
@@ -29,6 +27,7 @@
 #define BOARD_RECORD_BLOCK_BYTES    512u
 #define BOARD_RECORD_FILE_VERSION   1u
 #define BOARD_DISPLAY_REFRESH_MS    100u
+#define BOARD_UI_PAGE_ROTATE_MS     3000u   /* 暂无按键模块：界面自动轮换周期 */
 
 /* 告警默认阈值（V2 6.6 节；单位 BPM） */
 #define BOARD_ALARM_DEFAULT_LOW_BPM     50u
@@ -47,22 +46,31 @@ typedef enum {
     BOARD_GPIO_PORT_D
 } board_gpio_port_t;
 
-/* ADS1292R：SPI1（PA4..PA7 / PA1 / PB0 / PA8）[拟定] */
-#define BOARD_ADS1292R_CS_PORT          BOARD_GPIO_PORT_A
-#define BOARD_ADS1292R_CS_PIN           4u
-#define BOARD_ADS1292R_SCK_PORT         BOARD_GPIO_PORT_A
-#define BOARD_ADS1292R_SCK_PIN          5u
-#define BOARD_ADS1292R_MISO_PORT        BOARD_GPIO_PORT_A
-#define BOARD_ADS1292R_MISO_PIN         6u
-#define BOARD_ADS1292R_MOSI_PORT        BOARD_GPIO_PORT_A
-#define BOARD_ADS1292R_MOSI_PIN         7u
-#define BOARD_ADS1292R_DRDY_PORT        BOARD_GPIO_PORT_A
-#define BOARD_ADS1292R_DRDY_PIN         1u      /* EXTI1，下降沿 */
-#define BOARD_ADS1292R_RESET_PORT       BOARD_GPIO_PORT_B
-#define BOARD_ADS1292R_RESET_PIN        0u      /* 低有效 */
-#define BOARD_ADS1292R_START_PORT       BOARD_GPIO_PORT_A
-#define BOARD_ADS1292R_START_PIN        8u      /* 高有效 */
-/* CLKSEL / PWDN 硬件直连 DVDD，不占用 GPIO（docs/hardware/README.md） */
+/* AD8232 心电前端（docs/hardware/README.md 第 2 节，老板 2026-12-04 确认）：
+ * OUTPUT → PA0（ADC1 通道 0，模拟输入）；LO- → PA1、LO+ → PB0（GPIO 输入）；
+ * SDN 不接。原 ADS1292R 的 PA4~PA7、PA8 空闲。 */
+#define BOARD_AD8232_OUT_PORT           BOARD_GPIO_PORT_A
+#define BOARD_AD8232_OUT_PIN            0u
+#define BOARD_AD8232_LO_MINUS_PORT      BOARD_GPIO_PORT_A
+#define BOARD_AD8232_LO_MINUS_PIN       1u
+#define BOARD_AD8232_LO_PLUS_PORT       BOARD_GPIO_PORT_B
+#define BOARD_AD8232_LO_PLUS_PIN        0u
+
+/* ------------------------------------------------------------------------- */
+/* AD8232 模拟参数（未实测项集中在此，禁止当成已确认值）                     */
+/* ------------------------------------------------------------------------- */
+/* TODO(HW): 模块增益标称值未经核实，待按 ADI 数据手册与实物标定。
+ * 1000 只是编译期占位值，不能据此宣称换算已准确。 */
+#define BOARD_AD8232_MODULE_GAIN            1000u
+/* TODO(HW): 输出中点电平待实测；2048 为 VREF/2 的假定值。 */
+#define BOARD_AD8232_OUTPUT_MIDPOINT_CODE   2048u
+/* TODO(HW): LO-/LO+ 检出脱落时的有效电平待实测；先按常见模块的高有效占位。 */
+#define BOARD_AD8232_LEAD_OFF_ACTIVE_HIGH   1u
+/* ADC 码值距 0 / 4095 的饱和保护余量（固件保护阈值，不是器件指标）。 */
+#define BOARD_AD8232_ADC_SATURATION_MARGIN  16u
+/* 12 bit ADC、VREF = 3.3 V（docs/hardware/README.md）。 */
+#define BOARD_AD8232_ADC_VREF_UV            3300000u
+#define BOARD_AD8232_ADC_FULL_SCALE_CODES   4096u
 
 /* SSD1306 OLED：硬件 I2C1（PB6/PB7），7-bit 地址 0x3C */
 #define BOARD_OLED_SCL_PORT             BOARD_GPIO_PORT_B

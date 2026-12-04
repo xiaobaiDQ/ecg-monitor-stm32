@@ -20,7 +20,6 @@
 #include "bsp_i2c.h"
 #include "bsp_uart.h"
 
-#include "ads1292r.h"
 #include "ssd1306.h"
 #include "hc08.h"
 #include "sdcard.h"
@@ -49,12 +48,12 @@ static void fault_stop(void)
 
 static void board_gpio_setup(void)
 {
-    (void)bsp_gpio_config(BOARD_ADS1292R_CS_PORT, BOARD_ADS1292R_CS_PIN,
-                          BSP_GPIO_MODE_OUT_PP);
-    (void)bsp_gpio_config(BOARD_ADS1292R_RESET_PORT, BOARD_ADS1292R_RESET_PIN,
-                          BSP_GPIO_MODE_OUT_PP);
-    (void)bsp_gpio_config(BOARD_ADS1292R_START_PORT, BOARD_ADS1292R_START_PIN,
-                          BSP_GPIO_MODE_OUT_PP);
+    /* AD8232：OUTPUT(PA0) 由 ADC 驱动配置为模拟输入；LO-/LO+ 为上拉输入，
+       有效电平待实测。 */
+    (void)bsp_gpio_config(BOARD_AD8232_LO_MINUS_PORT, BOARD_AD8232_LO_MINUS_PIN,
+                          BSP_GPIO_MODE_IN_PULLUP);
+    (void)bsp_gpio_config(BOARD_AD8232_LO_PLUS_PORT, BOARD_AD8232_LO_PLUS_PIN,
+                          BSP_GPIO_MODE_IN_PULLUP);
     (void)bsp_gpio_config(BOARD_SD_CS_PORT, BOARD_SD_CS_PIN,
                           BSP_GPIO_MODE_OUT_PP);
     (void)bsp_gpio_config(BOARD_KEY1_PORT, BOARD_KEY1_PIN,
@@ -165,18 +164,13 @@ int main(void)
 
     board_gpio_setup();
 
-    if (!bsp_spi_init(BSP_SPI_ADS1292R, 2250000u, 1u)) {
-        fault_stop();
-    }
+    /* AD8232 采样由 firmware/mdk/Hardware/AD8232.c（TIM3 + ADC1）实现；
+       本 HAL 骨架不包含该驱动，保留 TODO(HW) 由后续里程碑接入。 */
 #if BOARD_FEATURE_OLED
     if (!bsp_i2c_init(BOARD_OLED_I2C_HZ) || !ssd1306_init()) {
         /* TODO(HW): 显示失败只置显示错误并继续采集，不进入整机停机（V2 5.4）。 */
     }
 #endif
-    if (ads1292r_init() != ADS1292R_OK) {
-        /* AFE ERR：按 V2 5.4/8.3 停止采集，仅保留 UI。 */
-        fault_stop();
-    }
 
     (void)bsp_uart_init(BOARD_BLE_UART_BAUD);
     (void)bsp_spi_init(BSP_SPI_SDCARD, 400000u, 0u);
@@ -239,13 +233,8 @@ int main(void)
     }
 }
 
-void ecg_app_on_drdy_isr(void)
+void ecg_app_on_sample_isr(void)
 {
-    uint8_t raw[ADS1292R_DATA_FRAME_BYTES];
-
-    if (ads1292r_read_data(raw) == ADS1292R_OK) {
-        (void)ecg_pipeline_push_from_isr(raw);
-    }
-    /* TODO(HW): 导联脱落状态由主循环以较低频率读 LOFF_STAT 后调用
-       ecg_pipeline_note_lead_off()，避免在 DRDY 中断里多做一次 SPI 事务。 */
+    /* AD8232 驱动在 ADC1_2_IRQHandler 内直接调用 ecg_pipeline_push_uv_from_isr()；
+       本 HAL 骨架暂无额外统计。 */
 }

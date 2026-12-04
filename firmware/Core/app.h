@@ -5,7 +5,8 @@
 #ifndef APP_H
 #define APP_H
 
-/** DRDY 下降沿中断中调用：读 9 字节并写入采样环（V2 第 5.5 节）。 */
-void ecg_app_on_drdy_isr(void);
+/** AD8232 采样中断中调用（ADC1 EOC）：换算并写入采样环。
+ *  当前 Keil 工程由 Hardware/AD8232.c 直接入环，本钩子供 HAL 骨架复用。 */
+void ecg_app_on_sample_isr(void);
 
 #endif /* APP_H */

@@ -101,22 +101,30 @@ bool ecg_pipeline_push_from_isr(const uint8_t raw[9])
 {
     int32_t code;
     int32_t uv;
-    uint8_t flags = 0u;
-    uint16_t used;
-    uint16_t slot;
-    uint32_t sample_index;
+    bool saturated;
 
     if (raw == 0) {
         return false;
     }
 
-    lead_off_debounce_step();
-
     code = raw24_to_code(&raw[3]);          /* 通道 1（CH2 未使用） */
     uv = (int32_t)(((int64_t)code * 481ll) / 10000ll);
+    saturated = ((code >= ECG_PIPELINE_SATURATION_CODE) ||
+                 (code <= -ECG_PIPELINE_SATURATION_CODE));
 
-    if ((code >= ECG_PIPELINE_SATURATION_CODE) ||
-        (code <= -ECG_PIPELINE_SATURATION_CODE)) {
+    return ecg_pipeline_push_uv_from_isr(uv, saturated);
+}
+
+bool ecg_pipeline_push_uv_from_isr(int32_t uv, bool saturated)
+{
+    uint8_t flags = 0u;
+    uint16_t used;
+    uint16_t slot;
+    uint32_t sample_index;
+
+    lead_off_debounce_step();
+
+    if (saturated) {
         flags |= ECG_SAMPLE_FLAG_SATURATED;
     }
     if (s_lead_off != 0u) {

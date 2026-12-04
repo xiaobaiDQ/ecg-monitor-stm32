@@ -5,15 +5,19 @@
  * 纯 C99 / 零硬件依赖 / 零动态内存。
  *
  * 并发约定（V2 第 8.5 节）：
- *  - 写指针（head）只在 DRDY 中断上下文更新；
+ *  - 写指针（head）只在采样中断上下文更新；
  *  - 读指针（tail）只在主循环更新；
  *  - 中断永不覆盖未读样本：缓冲满时丢弃新样本并累加溢出计数。
  *
- * 导联脱落来源：ADS1292R 的 LOFF_STAT 寄存器位定义仍待按 TI SBAS502 复核
- * （docs/hardware/README.md「待实物确认清单」），因此本模块不解析 9 字节帧
- * 状态字中的未核实位；由驱动层读到 LOFF_STAT 后调用
- * ecg_pipeline_note_lead_off() 注入原始电平，管道内按 500 SPS 做
- * 50 ms 置位 / 500 ms 恢复的去抖，杜绝臆造寄存器位。
+ * 两个入环入口共用同一环形缓冲、序号、溢出计数与脱落去抖：
+ *  - ecg_pipeline_push_from_isr(raw[9])：保留原 ADS1292R 24 bit 帧入口，
+ *    供既有测试与旧数据路径使用；
+ *  - ecg_pipeline_push_uv_from_isr(uv, saturated)：AD8232 驱动把 ADC 码值
+ *    换算为 µV 后直接入环。
+ *
+ * 导联脱落来源：驱动层每个样本读取 AD8232 的 LO-/LO+ 电平后调用
+ * ecg_pipeline_note_lead_off() 注入原始电平。有效电平尚待实测，本模块只做
+ * 50 ms 置位 / 500 ms 恢复的去抖，不解释极性。
  */
 #ifndef ECG_PIPELINE_H
 #define ECG_PIPELINE_H
@@ -40,6 +44,16 @@ void ecg_pipeline_init(void);
  * @note 只做搬运与换算；饱和由码值幅度判定，不读未核实的状态位。
  */
 bool ecg_pipeline_push_from_isr(const uint8_t raw[9]);
+
+/**
+ * @brief 中断内搬运一个已换算为 µV 的样本（AD8232 路径）。
+ * @param uv        微伏值，已由驱动按 ADC 分辨率与模块增益换算。
+ * @param saturated true 表示 ADC 码值接近 0 / 满量程，样本仍入环并带
+ *                  ECG_SAMPLE_FLAG_SATURATED，但不参与心率峰值判定。
+ * @return true 已入环；false 缓冲满（与 24 bit 入口共用溢出计数）。
+ * @note 与 24 bit 入口共用同一缓冲、全局序号、溢出粘滞标志与脱落去抖。
+ */
+bool ecg_pipeline_push_uv_from_isr(int32_t uv, bool saturated);
 
 /**
  * @brief 更新原始导联脱落电平（由驱动层读 LOFF_STAT 后注入）。
