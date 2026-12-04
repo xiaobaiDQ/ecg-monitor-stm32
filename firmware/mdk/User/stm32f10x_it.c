@@ -23,7 +23,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32f10x_it.h"
-#include "ADS1292R.h"
+#include "AD8232.h"
 
 /** @addtogroup STM32F10x_StdPeriph_Template
   * @{
@@ -154,16 +154,17 @@ void SysTick_Handler(void)
 }*/
 
 /**
-  * @brief  ADS1292R DRDY 下降沿（EXTI1）：只置标志，采样搬运在主循环完成。
+  * @brief  ADC1/ADC2 转换完成中断（AD8232 采样，500 SPS 由 TIM3 触发）。
+  * @note   只读取本次转换结果并送入 ecg_pipeline；不做心率、显示或串口。
   * @param  None
   * @retval None
   */
-void EXTI1_IRQHandler(void)
+void ADC1_2_IRQHandler(void)
 {
-  if (EXTI_GetITStatus(EXTI_Line1) != RESET)
+  if (ADC_GetITStatus(ADC1, ADC_IT_EOC) != RESET)
   {
-    EXTI_ClearITPendingBit(EXTI_Line1);
-    ADS1292R_IsrDrdy();
+    ADC_ClearITPendingBit(ADC1, ADC_IT_EOC);
+    AD8232_IsrSample();
   }
 }
 

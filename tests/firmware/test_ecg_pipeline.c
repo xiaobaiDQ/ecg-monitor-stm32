@@ -4,6 +4,7 @@
  */
 #include "test_util.h"
 #include "ecg_pipeline.h"
+#include "hr_detector.h"
 
 #include <string.h>
 
@@ -159,10 +160,142 @@ static void test_saturation_flag(void)
     TEST_ASSERT((s.flags & ECG_SAMPLE_FLAG_SATURATED) == 0u);
 }
 
+static void test_uv_entry_shares_ring(void)
+{
+    uint8_t raw[9];
+    ecg_sample_t s;
+
+    ecg_pipeline_init();
+    TEST_ASSERT(ecg_pipeline_push_uv_from_isr(1234, false));
+    make_frame(raw, 1000);
+    TEST_ASSERT(ecg_pipeline_push_from_isr(raw));
+
+    TEST_ASSERT_EQ_U32(2u, ecg_pipeline_count());
+    TEST_ASSERT_EQ_U32(2u, ecg_pipeline_total_samples());
+
+    /* 两个入口按写入顺序共用同一缓冲与全局序号 */
+    TEST_ASSERT(ecg_pipeline_pop(&s));
+    TEST_ASSERT_EQ_I32(1234, s.uv);
+    TEST_ASSERT_EQ_U32(0u, s.index);
+    TEST_ASSERT_EQ_U8(0u, s.flags);
+
+    TEST_ASSERT(ecg_pipeline_pop(&s));
+    TEST_ASSERT_EQ_I32(48, s.uv);
+    TEST_ASSERT_EQ_U32(1u, s.index);
+    TEST_ASSERT_EQ_U8(0u, s.flags);
+}
+
+static void test_uv_entry_saturation_and_hr(void)
+{
+    ecg_sample_t s;
+    uint16_t hr_x10 = 0u;
+    uint16_t rr_ms = 0u;
+    bool valid = false;
+    uint8_t all_ok = 1u;
+    uint32_t i;
+
+    ecg_pipeline_init();
+    TEST_ASSERT(ecg_pipeline_push_uv_from_isr(500000, true));
+    TEST_ASSERT(ecg_pipeline_push_uv_from_isr(-500000, false));
+
+    TEST_ASSERT(ecg_pipeline_pop(&s));
+    TEST_ASSERT_EQ_I32(500000, s.uv);
+    TEST_ASSERT((s.flags & ECG_SAMPLE_FLAG_SATURATED) != 0u);
+
+    TEST_ASSERT(ecg_pipeline_pop(&s));
+    TEST_ASSERT_EQ_I32(-500000, s.uv);
+    TEST_ASSERT((s.flags & ECG_SAMPLE_FLAG_SATURATED) == 0u);
+
+    /* 饱和样本即使幅度很大也不得参与心率峰值判定 */
+    hr_detector_init();
+    for (i = 0u; i < 3000u; ++i) {
+        int32_t uv = ((i & 1u) != 0u) ? 550000 : -550000;
+
+        if (!ecg_pipeline_push_uv_from_isr(uv, true)) {
+            all_ok = 0u;
+        }
+        if (!ecg_pipeline_pop(&s)) {
+            all_ok = 0u;
+        } else {
+            if ((s.flags & ECG_SAMPLE_FLAG_SATURATED) == 0u) {
+                all_ok = 0u;
+            }
+            hr_detector_feed(&s);
+        }
+    }
+    TEST_ASSERT(all_ok != 0u);
+    TEST_ASSERT(!hr_detector_get(&hr_x10, &rr_ms, &valid));
+    TEST_ASSERT_EQ_U16(ECG_HR_INVALID, hr_x10);
+}
+
+static void test_uv_entry_shared_overflow(void)
+{
+    uint8_t raw[9];
+    ecg_sample_t s;
+    uint16_t i;
+
+    ecg_pipeline_init();
+    for (i = 0u; i < ECG_PIPELINE_CAPACITY; ++i) {
+        TEST_ASSERT(ecg_pipeline_push_uv_from_isr((int32_t)i, false));
+    }
+
+    /* µV 入口写满后，24 bit 入口同样看到溢出并累加同一个计数 */
+    make_frame(raw, 5);
+    TEST_ASSERT(!ecg_pipeline_push_from_isr(raw));
+    TEST_ASSERT_EQ_U32(1u, ecg_pipeline_overflow_count());
+    TEST_ASSERT(ecg_pipeline_take_overflow_flag());
+
+    TEST_ASSERT(ecg_pipeline_pop(&s));
+    TEST_ASSERT(ecg_pipeline_push_from_isr(raw));
+    TEST_ASSERT_EQ_U32(1u, ecg_pipeline_overflow_count());
+    TEST_ASSERT(!ecg_pipeline_take_overflow_flag());
+
+    /* 两个入口共用的粘滞标志在再次溢出时重新置位 */
+    make_frame(raw, 6);
+    TEST_ASSERT(!ecg_pipeline_push_from_isr(raw));
+    TEST_ASSERT_EQ_U32(2u, ecg_pipeline_overflow_count());
+    TEST_ASSERT(ecg_pipeline_take_overflow_flag());
+}
+
+static void test_uv_entry_lead_off_debounce(void)
+{
+    ecg_sample_t s;
+    uint16_t i;
+
+    ecg_pipeline_init();
+    ecg_pipeline_note_lead_off(true);
+    for (i = 0u; i < ECG_PIPELINE_LEAD_OFF_CONFIRM_SAMPLES - 1u; ++i) {
+        TEST_ASSERT(ecg_pipeline_push_uv_from_isr(100, false));
+    }
+    TEST_ASSERT(!ecg_pipeline_lead_off());
+
+    TEST_ASSERT(ecg_pipeline_push_uv_from_isr(100, false));
+    TEST_ASSERT(ecg_pipeline_lead_off());
+
+    /* 脱落期间入环的样本带 LEAD_OFF 位 */
+    for (i = 0u; i < ECG_PIPELINE_LEAD_OFF_CONFIRM_SAMPLES; ++i) {
+        TEST_ASSERT(ecg_pipeline_pop(&s));
+    }
+    TEST_ASSERT_EQ_U8(ECG_SAMPLE_FLAG_LEAD_OFF, s.flags);
+
+    /* 恢复仍需连续 250 个样本 */
+    ecg_pipeline_note_lead_off(false);
+    for (i = 0u; i < ECG_PIPELINE_LEAD_OFF_RECOVER_SAMPLES - 1u; ++i) {
+        TEST_ASSERT(ecg_pipeline_push_uv_from_isr(100, false));
+    }
+    TEST_ASSERT(ecg_pipeline_lead_off());
+    TEST_ASSERT(ecg_pipeline_push_uv_from_isr(100, false));
+    TEST_ASSERT(!ecg_pipeline_lead_off());
+}
+
 void test_ecg_pipeline_run(void)
 {
     test_raw24_conversion();
     test_ring_and_overflow();
     test_lead_off_hysteresis();
     test_saturation_flag();
+    test_uv_entry_shares_ring();
+    test_uv_entry_saturation_and_hr();
+    test_uv_entry_shared_overflow();
+    test_uv_entry_lead_off_debounce();
 }

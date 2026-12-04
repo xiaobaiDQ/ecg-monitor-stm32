@@ -1,19 +1,20 @@
 /**
  * @file    main.c
- * @brief   便携式单导联心电监测仪主程序（T-004 集成骨架）。
+ * @brief   便携式单导联心电监测仪主程序（T-004 集成骨架，T-005 改 AD8232）。
  *
- * 初始化顺序：时钟 → NVIC 分组 → GPIO/外设（OLED I2C1 → ADS1292R SPI1 →
+ * 初始化顺序：时钟 → NVIC 分组 → GPIO/外设（OLED I2C1 → AD8232 ADC1/TIM3 →
  * SD SPI2 → HC-08 USART2 → 按键/蜂鸣器/LED）→ services 层。
  *
- * 主循环（1 ms 节拍，使用 Delay_ms，后续升级 SysTick）：
- *   DRDY 采样 → 环形缓冲排空 → 心率检测 → BLE 组帧发送 → OLED 刷新
+ * 采样由 AD8232 驱动的 TIM3 500 Hz 触发 ADC1，ADC EOC 中断内直接入
+ * ecg_pipeline；主循环只做消费：
+ *   环形缓冲排空 → 心率检测 → BLE 组帧发送 → OLED 刷新（界面每 3 s 自动轮换）
  *   → 告警评估 → 按键扫描 → SD 记录。
  *
  * 已知限制（写入 tasks/T-004.md 验证记录）：
  *  - HC-08 为轮询发送（DMA 留 TODO），74 B 波形帧约阻塞 6.4 ms，期间会丢失
- *    少量 DRDY 样本；接入 DMA 后消除。
+ *    少量样本；接入 DMA 后消除。
  *  - SD 仅扇区级读写，未挂载 FatFs；记录写入从块 2048 起，仅供 bring-up。
- *  - 导联脱落位（LOFF_STAT）定义未核实，暂不注入 ecg_pipeline_note_lead_off。
+ *  - AD8232 输出中点、模块增益、LO-/LO+ 有效电平均待实测/标定。
  */
 #include "stm32f10x.h"
 #include <string.h>
@@ -23,7 +24,7 @@
 #include "board_config.h"
 
 #include "OLED.h"
-#include "ADS1292R.h"
+#include "AD8232.h"
 #include "HC08.h"
 #include "SDCard.h"
 #include "Key.h"
@@ -45,6 +46,12 @@
 /* 未挂载 FatFs 前的原始记录起点：跳过引导扇区与 FAT 区，仅用于 bring-up */
 #define SD_RAW_START_BLOCK      2048u
 
+/* 显示界面：暂无按键模块，按固定顺序每 BOARD_UI_PAGE_ROTATE_MS 自动轮换。
+ * 界面内容均来自原 main.c 已有的状态/自检信息，不新增业务界面。 */
+#define UI_PAGE_STATUS          0u
+#define UI_PAGE_SELFTEST        1u
+#define UI_PAGE_COUNT           2u
+
 static uint8_t  s_tx_frame[BLE_LINK_MAX_FRAME_BYTES];
 
 static uint8_t  s_sector_buf[SD_BLOCK_SIZE];
@@ -57,9 +64,17 @@ static uint16_t s_disp_hr_x10 = 0xFFFFu;
 static uint8_t  s_disp_line3_valid;
 static char     s_disp_line3[17];
 
+/* AD8232/ADC 初始化失败：停止采集并在状态行保留错误提示。 */
+static uint8_t  s_afe_fault;
+
+/* 界面轮换状态 */
+static uint8_t  s_ui_page = UI_PAGE_STATUS;
+static uint8_t  s_ui_page_dirty;
+static uint32_t s_ui_page_since_ms;
+
 static bool SD_RawWrite(void *ctx, const uint8_t *data, uint32_t len);
 static void SD_RawFlush(void);
-static void Display_InitScreen(void);
+static void Display_ShowPageFrame(uint8_t page);
 static void Display_UpdateHr(uint16_t hr_x10, bool valid);
 static void Display_UpdateStatus(const char *line3);
 static void App_HandleKey(uint8_t key, uint32_t now_ms);
@@ -124,15 +139,21 @@ static void SD_RawFlush(void)
 }
 
 /**
-  * @brief  开机静态界面。
+  * @brief  绘制一个界面的静态框架；第 2/3 行由随后的增量刷新补齐。
+  * @param  page UI_PAGE_STATUS / UI_PAGE_SELFTEST
+  * @note   切换界面时调用：整屏重画并把行缓存置为失效，保证当次刷新周期
+  *         内标题、心率、状态行全部更新，不留上一界面的残字。
   */
-static void Display_InitScreen(void)
+static void Display_ShowPageFrame(uint8_t page)
 {
 	OLED_Clear();
-	OLED_ShowString(1, 1, "ECG MONITOR");
+	OLED_ShowString(1, 1, (page == UI_PAGE_SELFTEST) ? "ECG SELFTEST" : "ECG MONITOR");
 	OLED_ShowString(2, 1, "HR:--- BPM");
-	OLED_ShowString(3, 2, "INIT...");
 	OLED_ShowString(4, 2, "K1:MUTE K2:REC");
+
+	/* 0xFFFE 与 ECG_HR_INVALID(0xFFFF) 不同，强制下一次刷新重画第 2 行 */
+	s_disp_hr_x10 = 0xFFFEu;
+	s_disp_line3_valid = 0u;
 }
 
 /**
@@ -227,9 +248,17 @@ static void App_HandleKey(uint8_t key, uint32_t now_ms)
 			s_sd_write_error = 1u;
 		}
 	}
+	else if (key == 3u)
+	{
+		/* KEY3（预留键）：立即切换界面并重置自动轮换计时。
+		   将来接上按键模块后沿用此入口。 */
+		s_ui_page = (uint8_t)((s_ui_page + 1u) % UI_PAGE_COUNT);
+		s_ui_page_since_ms = now_ms;
+		s_ui_page_dirty = 1u;
+	}
 	else
 	{
-		/* KEY3 预留：设置/翻页，后续里程碑实现 */
+		/* 无按键事件 */
 	}
 }
 
@@ -239,7 +268,6 @@ static void App_HandleKey(uint8_t key, uint32_t now_ms)
 int main(void)
 {
 	ecg_sample_t sample;
-	uint8_t raw[ADS1292R_DATA_FRAME_BYTES];
 	uint16_t hr_x10;
 	uint16_t rr_ms;
 	bool hr_valid;
@@ -250,13 +278,15 @@ int main(void)
 	uint32_t last_status_ms = 0u;
 	char line3[17];
 	uint8_t sd_ok;
-	uint8_t ads_ok;
+	uint8_t afe_ok;
 
 	NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
 
 	/* 显示最先点亮，便于确认最小系统与 I2C1 正常 */
 	OLED_Init();
-	Display_InitScreen();
+	s_ui_page = UI_PAGE_STATUS;
+	Display_ShowPageFrame(s_ui_page);
+	OLED_ShowString(3, 2, "INIT...");
 
 	/* services 层先初始化，外设失败也能给出明确显示 */
 	ecg_pipeline_init();
@@ -267,11 +297,21 @@ int main(void)
 	hr_x10 = ECG_HR_INVALID;
 	hr_valid = false;
 
-	ads_ok = (ADS1292R_Init() == ADS1292R_OK) ? 1u : 0u;
-	OLED_ShowString(3, 2, ads_ok ? "AFE OK      " : "AFE FAIL    ");
+	/* AD8232 初始化成功即启动 TIM3 + ADC1 500 SPS 采样；
+	   失败则关闭采样，界面保留 ADC ERR。 */
+	afe_ok = (AD8232_Init() == AD8232_OK) ? 1u : 0u;
+	s_afe_fault = (afe_ok != 0u) ? 0u : 1u;
+	if (afe_ok == 0u)
+	{
+		AD8232_Stop();
+	}
+	OLED_ShowString(3, 2, (afe_ok != 0u) ? "ADC OK      " : "ADC ERR     ");
 
 	sd_ok = (SD_Init() == SD_OK) ? 1u : 0u;
-	OLED_ShowString(3, 2, sd_ok ? "SD OK       " : "SD NOCARD   ");
+	if (afe_ok != 0u)
+	{
+		OLED_ShowString(3, 2, (sd_ok != 0u) ? "SD OK       " : "SD NOCARD   ");
+	}
 
 	HC08_Init();
 	Key_Init();
@@ -283,18 +323,16 @@ int main(void)
 	s_sd_next_block = SD_RAW_START_BLOCK;
 	s_sd_write_error = 0u;
 
+	/* 界面轮换从主循环计时；开机页就是状态页框架，无需再次整屏重画 */
+	s_ui_page_since_ms = now_ms;
+	s_ui_page_dirty = 0u;
+
 	while (1)
 	{
-		/* 1) DRDY → 读 9 字节帧 → 入环形缓冲（标志由 EXTI1 置位） */
-		if (ADS1292R_TakeDrdy() != 0u)
-		{
-			if (ADS1292R_ReadData(raw) == ADS1292R_OK)
-			{
-				(void)ecg_pipeline_push_from_isr(raw);
-			}
-		}
+		/* 采样在 ADC1 EOC 中断内完成（AD8232_IsrSample → ecg_pipeline）；
+		   主循环只消费环形缓冲。 */
 
-		/* 2) 排空环形缓冲：心率检测 / BLE 抽点 / SD 记录 */
+		/* 1) 排空环形缓冲：心率检测 / BLE 抽点 / SD 记录 */
 		hr_detector_get(&hr_x10, &rr_ms, &hr_valid);
 		(void)rr_ms;
 
@@ -365,30 +403,70 @@ int main(void)
 			(void)alarm_update(hr_x10, hr_valid, ecg_pipeline_lead_off(), now_ms);
 		}
 
-		/* 7) OLED 刷新（数值变化才写屏，减少 I2C 阻塞） */
+		/* 7) OLED 刷新：每 100 ms 增量刷新；每 3 s 自动轮换界面 */
 		if ((now_ms - last_display_ms) >= DISPLAY_PERIOD_MS)
 		{
 			const char *alm;
 			const char *sd;
 
 			last_display_ms = now_ms;
+
+			/* 无按键模块时按固定顺序轮换；有按键时 KEY3 立即切换并重置计时 */
+			if ((now_ms - s_ui_page_since_ms) >= BOARD_UI_PAGE_ROTATE_MS)
+			{
+				s_ui_page = (uint8_t)((s_ui_page + 1u) % UI_PAGE_COUNT);
+				s_ui_page_since_ms = now_ms;
+				s_ui_page_dirty = 1u;
+			}
+
+			/* 整屏框架、心率、状态行在同一刷新周期内补齐 */
+			if (s_ui_page_dirty != 0u)
+			{
+				Display_ShowPageFrame(s_ui_page);
+				s_ui_page_dirty = 0u;
+			}
 			Display_UpdateHr(hr_x10, hr_valid);
 
-			sd = (SD_IsReady() == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
-			switch (alarm_state())
+			if (s_ui_page == UI_PAGE_SELFTEST)
 			{
-				case ALARM_HIGH:     alm = "HIGH"; break;
-				case ALARM_LOW:      alm = "LOW";  break;
-				case ALARM_SILENCED: alm = "MUTE"; break;
-				default:             alm = "NORM"; break;
+				/* 自检页：保留原开机页的 ADC / SD 结果 */
+				(void)memset(line3, 0, sizeof(line3));
+				if (s_afe_fault != 0u)
+				{
+					(void)memcpy(line3, "ADC:ERR", 7u);
+				}
+				else
+				{
+					sd = (SD_IsReady() == 0u) ? "NO" :
+					     ((s_sd_write_error != 0u) ? "ER" : "OK");
+					(void)memcpy(line3, "ADC:OK SD:", 10u);
+					(void)memcpy(&line3[10], sd, 2u);
+				}
+				Display_UpdateStatus(line3);
 			}
-			(void)memset(line3, 0, sizeof(line3));
-			(void)memcpy(line3, "SD:", 3u);
-			(void)memcpy(&line3[3], sd, 2u);
-			(void)memcpy(&line3[6], record_store_active() ? "REC" : "---", 3u);
-			(void)memcpy(&line3[10], "A:", 2u);
-			(void)memcpy(&line3[12], alm, 4u);
-			Display_UpdateStatus(line3);
+			else if (s_afe_fault != 0u)
+			{
+				/* 前端初始化失败：停止采集后保留错误提示 */
+				Display_UpdateStatus("ADC ERR");
+			}
+			else
+			{
+				sd = (SD_IsReady() == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
+				switch (alarm_state())
+				{
+					case ALARM_HIGH:     alm = "HIGH"; break;
+					case ALARM_LOW:      alm = "LOW";  break;
+					case ALARM_SILENCED: alm = "MUTE"; break;
+					default:             alm = "NORM"; break;
+				}
+				(void)memset(line3, 0, sizeof(line3));
+				(void)memcpy(line3, "SD:", 3u);
+				(void)memcpy(&line3[3], sd, 2u);
+				(void)memcpy(&line3[6], record_store_active() ? "REC" : "---", 3u);
+				(void)memcpy(&line3[10], "A:", 2u);
+				(void)memcpy(&line3[12], alm, 4u);
+				Display_UpdateStatus(line3);
+			}
 		}
 
 		/* 8) 按键扫描（10 ms） */

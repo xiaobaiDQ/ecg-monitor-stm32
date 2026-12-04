@@ -700,14 +700,14 @@
               <FilePath>.\Hardware\OLED_Font.h</FilePath>
             </File>
             <File>
-              <FileName>ADS1292R.c</FileName>
+              <FileName>AD8232.c</FileName>
               <FileType>1</FileType>
-              <FilePath>.\Hardware\ADS1292R.c</FilePath>
+              <FilePath>.\Hardware\AD8232.c</FilePath>
             </File>
             <File>
-              <FileName>ADS1292R.h</FileName>
+              <FileName>AD8232.h</FileName>
               <FileType>5</FileType>
-              <FilePath>.\Hardware\ADS1292R.h</FilePath>
+              <FilePath>.\Hardware\AD8232.h</FilePath>
             </File>
             <File>
               <FileName>HC08.c</FileName>
