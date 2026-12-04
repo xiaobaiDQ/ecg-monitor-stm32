@@ -47,14 +47,16 @@ typedef enum {
 } board_gpio_port_t;
 
 /* AD8232 心电前端（docs/hardware/README.md 第 2 节，老板 2026-12-04 确认）：
- * OUTPUT → PA0（ADC1 通道 0，模拟输入）；LO- → PA1、LO+ → PB0（GPIO 输入）；
- * SDN 不接。原 ADS1292R 的 PA4~PA7、PA8 空闲。 */
+ * OUTPUT → PA4（ADC1 通道 4，模拟输入）；LO- → PA5、LO+ → PA6（GPIO 输入）；
+ * SDN 不接。 */
 #define BOARD_AD8232_OUT_PORT           BOARD_GPIO_PORT_A
-#define BOARD_AD8232_OUT_PIN            0u
+#define BOARD_AD8232_OUT_PIN            4u
 #define BOARD_AD8232_LO_MINUS_PORT      BOARD_GPIO_PORT_A
-#define BOARD_AD8232_LO_MINUS_PIN       1u
-#define BOARD_AD8232_LO_PLUS_PORT       BOARD_GPIO_PORT_B
-#define BOARD_AD8232_LO_PLUS_PIN        0u
+#define BOARD_AD8232_LO_MINUS_PIN       5u
+#define BOARD_AD8232_LO_PLUS_PORT       BOARD_GPIO_PORT_A
+#define BOARD_AD8232_LO_PLUS_PIN        6u
+/* ADC1 规则通道号（ADC1_IN4）；该通道必须与 BOARD_AD8232_OUT_PIN 所在引脚对应。 */
+#define BOARD_AD8232_ADC_CHANNEL        4u
 
 /* ------------------------------------------------------------------------- */
 /* AD8232 模拟参数（未实测项集中在此，禁止当成已确认值）                     */

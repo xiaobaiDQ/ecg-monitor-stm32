@@ -78,7 +78,7 @@ RESULT: PASS
 
 1. 用 STM32CubeMX 新建 `STM32F103C8Tx` 工程：
    - HSE 8 MHz → PLL ×9 → 72 MHz；APB2 72 MHz、APB1 36 MHz；
-   - 按 `board_config.h` 配置 ADC1（PA0，TIM3 TRGO 触发，500 SPS）、SPI2（microSD）、
+   - 按 `board_config.h` 配置 ADC1（PA4，TIM3 TRGO 触发，500 SPS）、SPI2（microSD）、
      I2C1（PB6/PB7，400 kHz）、USART2（PA2/PA3，115200 8N1）、
      SysTick 1 ms、IWDG 2 s；
    - 在 Project 设置勾选 *Generate peripheral initialization as a pair of `.c/.h`
@@ -120,7 +120,7 @@ RESULT: PASS
 | 串口 | `PB10/PB11` USART3 | `PA2/PA3` USART2 |
 | 按键 | 旧工程自定义 | `PB5/PB8/PB9`，低有效上拉 |
 | 指示灯 | — | `PB11`，高有效 |
-| 心电前端 | 无 | AD8232：OUTPUT `PA0`（ADC1_IN0）+ LO- `PA1` + LO+ `PB0`，SDN 不接 |
+| 心电前端 | 无 | AD8232：OUTPUT `PA4`（ADC1_IN4）+ LO- `PA5` + LO+ `PA6`，SDN 不接 |
 | microSD | 无 | SPI2 `PB12~PB15` |
 
 另注：`PA15/PB3/PB4` 默认复用 JTAG，本项目暂不占用；`BOOT0` 需 10 kΩ 下拉。
