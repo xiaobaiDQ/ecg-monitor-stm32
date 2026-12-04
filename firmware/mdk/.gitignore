@@ -1,0 +1,6 @@
+# Keil 构建产物与本地配置（UV4 生成，不入库）
+Objects/
+Listings/
+DebugConfig/
+*.uvoptx
+*.uvguix.*

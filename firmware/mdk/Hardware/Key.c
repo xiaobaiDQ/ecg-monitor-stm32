@@ -1,49 +1,105 @@
-#include "stm32f10x.h"                  // Device header
-#include "Delay.h"
+/**
+ * @file    Key.c
+ * @brief   3 键扫描实现（低有效上拉，PB5/PB8/PB9）。
+ *
+ * 引脚以 docs/hardware/README.md 与 board_config.h 为准；旧底板工程的
+ * PB1/PB11 是 HC-08 STATE 与 LED，已在本任务中纠正。
+ */
+#include "stm32f10x.h"
+#include "Key.h"
+#include "board_config.h"
+
+#define KEY1_PIN        ((uint16_t)(1u << BOARD_KEY1_PIN))
+#define KEY2_PIN        ((uint16_t)(1u << BOARD_KEY2_PIN))
+#define KEY3_PIN        ((uint16_t)(1u << BOARD_KEY3_PIN))
+
+/* 连续 2 次采样（约 20 ms @10 ms 周期）电平一致才认为稳定 */
+#define KEY_DEBOUNCE_SAMPLES    2u
+
+static uint8_t s_sample;      /* 上一次原始采样，bit0..2 = 1 表示按下 */
+static uint8_t s_stable;      /* 去抖后的稳定状态 */
+static uint8_t s_debounce;    /* 原始采样保持计数 */
+static uint8_t s_reported;    /* 已上报过的按下状态，用于边沿检测 */
 
 /**
-  * 函    数：按键初始化
-  * 参    数：无
-  * 返 回 值：无
+  * @brief  按键 GPIO 初始化（上拉输入，低有效）。
   */
 void Key_Init(void)
 {
-	/*开启时钟*/
-	RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);		//开启GPIOB的时钟
-	
-	/*GPIO初始化*/
 	GPIO_InitTypeDef GPIO_InitStructure;
+
+	RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
+
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IPU;
-	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_1 | GPIO_Pin_11;
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_Init(GPIOB, &GPIO_InitStructure);						//将PB1和PB11引脚初始化为上拉输入
+	GPIO_InitStructure.GPIO_Pin = KEY1_PIN | KEY2_PIN | KEY3_PIN;
+	GPIO_Init(GPIOB, &GPIO_InitStructure);
+
+	s_sample = 0u;
+	s_stable = 0u;
+	s_debounce = 0u;
+	s_reported = 0u;
 }
 
 /**
-  * 函    数：按键获取键码
-  * 参    数：无
-  * 返 回 值：按下按键的键码值，范围：0~2，返回0代表没有按键按下
-  * 注意事项：此函数是阻塞式操作，当按键按住不放时，函数会卡住，直到按键松手
+  * @brief  扫描按键，非阻塞。
+  */
+uint8_t Key_Scan(void)
+{
+	uint8_t raw = 0u;
+	uint8_t i;
+	uint8_t pressed;
+
+	if (GPIO_ReadInputDataBit(GPIOB, KEY1_PIN) == Bit_RESET)
+	{
+		raw |= 0x01u;
+	}
+	if (GPIO_ReadInputDataBit(GPIOB, KEY2_PIN) == Bit_RESET)
+	{
+		raw |= 0x02u;
+	}
+	if (GPIO_ReadInputDataBit(GPIOB, KEY3_PIN) == Bit_RESET)
+	{
+		raw |= 0x04u;
+	}
+
+	if (raw == s_sample)
+	{
+		if (s_debounce < 0xFFu)
+		{
+			s_debounce++;
+		}
+	}
+	else
+	{
+		s_sample = raw;
+		s_debounce = 0u;
+	}
+
+	if ((s_debounce >= KEY_DEBOUNCE_SAMPLES) && (s_stable != raw))
+	{
+		s_stable = raw;
+		s_debounce = 0u;
+	}
+
+	pressed = (uint8_t)(s_stable & (uint8_t)~s_reported);
+	s_reported = s_stable;
+
+	for (i = 0u; i < 3u; i++)
+	{
+		if ((pressed & (uint8_t)(1u << i)) != 0u)
+		{
+			return (uint8_t)(i + 1u);
+		}
+	}
+
+	return 0u;
+}
+
+/**
+  * @brief  兼容旧接口。
   */
 uint8_t Key_GetNum(void)
 {
-	uint8_t KeyNum = 0;		//定义变量，默认键码值为0
-	
-	if (GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_1) == 0)			//读PB1输入寄存器的状态，如果为0，则代表按键1按下
-	{
-		Delay_ms(20);											//延时消抖
-		while (GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_1) == 0);	//等待按键松手
-		Delay_ms(20);											//延时消抖
-		KeyNum = 1;												//置键码为1
-	}
-	
-	if (GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_11) == 0)			//读PB11输入寄存器的状态，如果为0，则代表按键2按下
-	{
-		Delay_ms(20);											//延时消抖
-		while (GPIO_ReadInputDataBit(GPIOB, GPIO_Pin_11) == 0);	//等待按键松手
-		Delay_ms(20);											//延时消抖
-		KeyNum = 2;												//置键码为2
-	}
-	
-	return KeyNum;			//返回键码值，如果没有按键按下，所有if都不成立，则键码为默认值0
+	return Key_Scan();
 }

@@ -1,175 +1,247 @@
+/**
+ * @file    OLED.c
+ * @brief   SSD1306 128x64 OLED 驱动，硬件 I2C1（PB6=SCL / PB7=SDA，400 kHz）。
+ *
+ * 引脚与总线参数以 docs/hardware/README.md 与 firmware/config/board_config.h 为准。
+ * 文本 API 与底板工程保持一致；内部由软件 I2C 位操作改为 StdPeriph 硬件 I2C1，
+ * 每个字节不再单独产生 START/STOP（按页/按字符突发写），避免清屏阻塞主循环过久。
+ *
+ * 所有总线等待均带轮询上限：超时后软件复位 I2C1 并放弃本次显示更新，绝不无限等待。
+ */
 #include "stm32f10x.h"
 #include "OLED_Font.h"
+#include "OLED.h"
+#include "board_config.h"
+#include "Delay.h"
 
-/*引脚配置*/
-#define OLED_W_SCL(x)		GPIO_WriteBit(GPIOB, GPIO_Pin_8, (BitAction)(x))
-#define OLED_W_SDA(x)		GPIO_WriteBit(GPIOB, GPIO_Pin_9, (BitAction)(x))
+#define OLED_I2C                I2C1
+#define OLED_I2C_ADDR           ((uint8_t)(BOARD_OLED_I2C_ADDR_7BIT << 1))
+#define OLED_I2C_TIMEOUT        0x0001FFFFu
 
-/*引脚初始化*/
-void OLED_I2C_Init(void)
+#define OLED_CTRL_CMD           0x00u
+#define OLED_CTRL_DATA          0x40u
+
+static const uint8_t OLED_ZeroPage[BOARD_OLED_WIDTH] = { 0 };
+
+static uint8_t OLED_I2C_WaitEvent(uint32_t event);
+static void OLED_I2C_Recover(void);
+static uint8_t OLED_I2C_Write(uint8_t control, const uint8_t *data, uint16_t len);
+static void OLED_WriteCommand(uint8_t command);
+static void OLED_SetCursor(uint8_t y, uint8_t x);
+
+/**
+  * @brief  硬件 I2C1 与 GPIO 初始化（PB6/PB7 复用开漏，400 kHz）。
+  * @note   板上须有 SCL/SDA 上拉电阻；PB6/PB7 为 I2C1 默认引脚，无需重映射。
+  */
+static void OLED_I2C_GpioInit(void)
 {
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
-	
 	GPIO_InitTypeDef GPIO_InitStructure;
- 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_OD;
+
+	RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
+
+	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_OD;
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_8;
- 	GPIO_Init(GPIOB, &GPIO_InitStructure);
-	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_9;
- 	GPIO_Init(GPIOB, &GPIO_InitStructure);
-	
-	OLED_W_SCL(1);
-	OLED_W_SDA(1);
+	GPIO_InitStructure.GPIO_Pin = (uint16_t)(1u << BOARD_OLED_SCL_PIN) |
+	                              (uint16_t)(1u << BOARD_OLED_SDA_PIN);
+	GPIO_Init(GPIOB, &GPIO_InitStructure);
 }
 
 /**
-  * @brief  I2C开始
-  * @param  无
-  * @retval 无
+  * @brief  I2C1 外设初始化。
   */
-void OLED_I2C_Start(void)
+static void OLED_I2C_Init(void)
 {
-	OLED_W_SDA(1);
-	OLED_W_SCL(1);
-	OLED_W_SDA(0);
-	OLED_W_SCL(0);
+	I2C_InitTypeDef I2C_InitStructure;
+
+	RCC_APB1PeriphClockCmd(RCC_APB1Periph_I2C1, ENABLE);
+
+	OLED_I2C_GpioInit();
+
+	I2C_InitStructure.I2C_Mode = I2C_Mode_I2C;
+	I2C_InitStructure.I2C_DutyCycle = I2C_DutyCycle_2;
+	I2C_InitStructure.I2C_OwnAddress1 = 0x00u;
+	I2C_InitStructure.I2C_Ack = I2C_Ack_Enable;
+	I2C_InitStructure.I2C_AcknowledgedAddress = I2C_AcknowledgedAddress_7bit;
+	I2C_InitStructure.I2C_ClockSpeed = BOARD_OLED_I2C_HZ;
+	I2C_Init(OLED_I2C, &I2C_InitStructure);
+
+	I2C_Cmd(OLED_I2C, ENABLE);
 }
 
 /**
-  * @brief  I2C停止
-  * @param  无
-  * @retval 无
+  * @brief  总线异常恢复：复位 I2C1 并重新初始化（调用方随后放弃本次事务）。
   */
-void OLED_I2C_Stop(void)
+static void OLED_I2C_Recover(void)
 {
-	OLED_W_SDA(0);
-	OLED_W_SCL(1);
-	OLED_W_SDA(1);
+	I2C_GenerateSTOP(OLED_I2C, ENABLE);
+	I2C_SoftwareResetCmd(OLED_I2C, ENABLE);
+	I2C_SoftwareResetCmd(OLED_I2C, DISABLE);
+	OLED_I2C_Init();
 }
 
 /**
-  * @brief  I2C发送一个字节
-  * @param  Byte 要发送的一个字节
-  * @retval 无
+  * @brief  等待指定的 I2C 事件，带超时。
+  * @retval 1 事件到达；0 超时（总线已复位）。
   */
-void OLED_I2C_SendByte(uint8_t Byte)
+static uint8_t OLED_I2C_WaitEvent(uint32_t event)
 {
-	uint8_t i;
-	for (i = 0; i < 8; i++)
+	uint32_t timeout = OLED_I2C_TIMEOUT;
+
+	while (I2C_CheckEvent(OLED_I2C, event) != SUCCESS)
 	{
-		OLED_W_SDA(!!(Byte & (0x80 >> i)));
-		OLED_W_SCL(1);
-		OLED_W_SCL(0);
-	}
-	OLED_W_SCL(1);	//额外的一个时钟，不处理应答信号
-	OLED_W_SCL(0);
-}
-
-/**
-  * @brief  OLED写命令
-  * @param  Command 要写入的命令
-  * @retval 无
-  */
-void OLED_WriteCommand(uint8_t Command)
-{
-	OLED_I2C_Start();
-	OLED_I2C_SendByte(0x78);		//从机地址
-	OLED_I2C_SendByte(0x00);		//写命令
-	OLED_I2C_SendByte(Command); 
-	OLED_I2C_Stop();
-}
-
-/**
-  * @brief  OLED写数据
-  * @param  Data 要写入的数据
-  * @retval 无
-  */
-void OLED_WriteData(uint8_t Data)
-{
-	OLED_I2C_Start();
-	OLED_I2C_SendByte(0x78);		//从机地址
-	OLED_I2C_SendByte(0x40);		//写数据
-	OLED_I2C_SendByte(Data);
-	OLED_I2C_Stop();
-}
-
-/**
-  * @brief  OLED设置光标位置
-  * @param  Y 以左上角为原点，向下方向的坐标，范围：0~7
-  * @param  X 以左上角为原点，向右方向的坐标，范围：0~127
-  * @retval 无
-  */
-void OLED_SetCursor(uint8_t Y, uint8_t X)
-{
-	OLED_WriteCommand(0xB0 | Y);					//设置Y位置
-	OLED_WriteCommand(0x10 | ((X & 0xF0) >> 4));	//设置X位置高4位
-	OLED_WriteCommand(0x00 | (X & 0x0F));			//设置X位置低4位
-}
-
-/**
-  * @brief  OLED清屏
-  * @param  无
-  * @retval 无
-  */
-void OLED_Clear(void)
-{  
-	uint8_t i, j;
-	for (j = 0; j < 8; j++)
-	{
-		OLED_SetCursor(j, 0);
-		for(i = 0; i < 128; i++)
+		if (--timeout == 0u)
 		{
-			OLED_WriteData(0x00);
+			OLED_I2C_Recover();
+			return 0u;
 		}
 	}
+	return 1u;
 }
 
 /**
-  * @brief  OLED显示一个字符
+  * @brief  一次完整 I2C 事务：START + 从机地址 + 控制字节 + 数据 + STOP。
+  * @param  control 0x00 写命令 / 0x40 写数据
+  * @retval 1 成功；0 失败（总线已尝试恢复）
+  */
+static uint8_t OLED_I2C_Write(uint8_t control, const uint8_t *data, uint16_t len)
+{
+	uint16_t i;
+	uint8_t ok = 1u;
+
+	if ((data == 0) || (len == 0u))
+	{
+		return 0u;
+	}
+
+	I2C_GenerateSTART(OLED_I2C, ENABLE);
+	if (!OLED_I2C_WaitEvent(I2C_EVENT_MASTER_MODE_SELECT))
+	{
+		return 0u;
+	}
+
+	I2C_Send7bitAddress(OLED_I2C, OLED_I2C_ADDR, I2C_Direction_Transmitter);
+	if (!OLED_I2C_WaitEvent(I2C_EVENT_MASTER_TRANSMITTER_MODE_SELECTED))
+	{
+		return 0u;
+	}
+
+	I2C_SendData(OLED_I2C, control);
+	if (!OLED_I2C_WaitEvent(I2C_EVENT_MASTER_BYTE_TRANSMITTING))
+	{
+		ok = 0u;
+	}
+
+	for (i = 0u; (ok != 0u) && (i < len); i++)
+	{
+		I2C_SendData(OLED_I2C, data[i]);
+		if (!OLED_I2C_WaitEvent(I2C_EVENT_MASTER_BYTE_TRANSMITTING))
+		{
+			ok = 0u;
+		}
+	}
+
+	if (ok != 0u)
+	{
+		if (!OLED_I2C_WaitEvent(I2C_EVENT_MASTER_BYTE_TRANSMITTED))
+		{
+			ok = 0u;
+		}
+	}
+
+	I2C_GenerateSTOP(OLED_I2C, ENABLE);
+	return ok;
+}
+
+/**
+  * @brief  OLED 写命令。
+  */
+static void OLED_WriteCommand(uint8_t command)
+{
+	(void)OLED_I2C_Write(OLED_CTRL_CMD, &command, 1u);
+}
+
+/**
+  * @brief  OLED 设置光标位置（3 条命令合并为一次 I2C 事务）。
+  * @param  y 页地址，范围：0~7
+  * @param  x 列地址，范围：0~127
+  */
+static void OLED_SetCursor(uint8_t y, uint8_t x)
+{
+	uint8_t cmd[3];
+
+	cmd[0] = (uint8_t)(0xB0u | (y & 0x07u));
+	cmd[1] = (uint8_t)(0x10u | ((x & 0xF0u) >> 4));
+	cmd[2] = (uint8_t)(0x00u | (x & 0x0Fu));
+	(void)OLED_I2C_Write(OLED_CTRL_CMD, cmd, 3u);
+}
+
+/**
+  * @brief  OLED 清屏（按页突发写 128 字节，8 次事务完成）。
+  */
+void OLED_Clear(void)
+{
+	uint8_t page;
+
+	for (page = 0u; page < 8u; page++)
+	{
+		OLED_SetCursor(page, 0u);
+		(void)OLED_I2C_Write(OLED_CTRL_DATA, OLED_ZeroPage, BOARD_OLED_WIDTH);
+	}
+}
+
+/**
+  * @brief  OLED 显示一个字符。
   * @param  Line 行位置，范围：1~4
   * @param  Column 列位置，范围：1~16
-  * @param  Char 要显示的一个字符，范围：ASCII可见字符
-  * @retval 无
+  * @param  Char 要显示的一个 ASCII 可见字符
   */
 void OLED_ShowChar(uint8_t Line, uint8_t Column, char Char)
-{      	
-	uint8_t i;
-	OLED_SetCursor((Line - 1) * 2, (Column - 1) * 8);		//设置光标位置在上半部分
-	for (i = 0; i < 8; i++)
+{
+	if ((Line < 1u) || (Line > 4u) || (Column < 1u) || (Column > 16u))
 	{
-		OLED_WriteData(OLED_F8x16[Char - ' '][i]);			//显示上半部分内容
+		return;
 	}
-	OLED_SetCursor((Line - 1) * 2 + 1, (Column - 1) * 8);	//设置光标位置在下半部分
-	for (i = 0; i < 8; i++)
+	if ((Char < ' ') || (Char > '~'))
 	{
-		OLED_WriteData(OLED_F8x16[Char - ' '][i + 8]);		//显示下半部分内容
+		Char = ' ';
 	}
+
+	OLED_SetCursor((uint8_t)((Line - 1u) * 2u), (uint8_t)((Column - 1u) * 8u));
+	(void)OLED_I2C_Write(OLED_CTRL_DATA, &OLED_F8x16[(uint8_t)Char - (uint8_t)' '][0], 8u);
+
+	OLED_SetCursor((uint8_t)((Line - 1u) * 2u + 1u), (uint8_t)((Column - 1u) * 8u));
+	(void)OLED_I2C_Write(OLED_CTRL_DATA, &OLED_F8x16[(uint8_t)Char - (uint8_t)' '][8], 8u);
 }
 
 /**
-  * @brief  OLED显示字符串
+  * @brief  OLED 显示字符串。
   * @param  Line 起始行位置，范围：1~4
   * @param  Column 起始列位置，范围：1~16
-  * @param  String 要显示的字符串，范围：ASCII可见字符
-  * @retval 无
+  * @param  String 以 '\0' 结尾的字符串
   */
 void OLED_ShowString(uint8_t Line, uint8_t Column, char *String)
 {
 	uint8_t i;
-	for (i = 0; String[i] != '\0'; i++)
+
+	if (String == 0)
 	{
-		OLED_ShowChar(Line, Column + i, String[i]);
+		return;
+	}
+
+	for (i = 0u; (String[i] != '\0') && ((Column + i) <= 16u); i++)
+	{
+		OLED_ShowChar(Line, (uint8_t)(Column + i), String[i]);
 	}
 }
 
 /**
-  * @brief  OLED次方函数
-  * @retval 返回值等于X的Y次方
+  * @brief  OLED 次方函数。
   */
 uint32_t OLED_Pow(uint32_t X, uint32_t Y)
 {
-	uint32_t Result = 1;
-	while (Y--)
+	uint32_t Result = 1u;
+
+	while (Y-- != 0u)
 	{
 		Result *= X;
 	}
@@ -177,145 +249,143 @@ uint32_t OLED_Pow(uint32_t X, uint32_t Y)
 }
 
 /**
-  * @brief  OLED显示数字（十进制，正数）
+  * @brief  OLED 显示十进制无符号数字。
   * @param  Line 起始行位置，范围：1~4
   * @param  Column 起始列位置，范围：1~16
-  * @param  Number 要显示的数字，范围：0~4294967295
-  * @param  Length 要显示数字的长度，范围：1~10
-  * @retval 无
+  * @param  Number 要显示的数字
+  * @param  Length 显示长度，范围：1~10（超出末列自动截断）
   */
 void OLED_ShowNum(uint8_t Line, uint8_t Column, uint32_t Number, uint8_t Length)
 {
 	uint8_t i;
-	for (i = 0; i < Length; i++)							
+
+	for (i = 0u; i < Length; i++)
 	{
-		OLED_ShowChar(Line, Column + i, Number / OLED_Pow(10, Length - i - 1) % 10 + '0');
+		if ((Column + i) > 16u)
+		{
+			break;
+		}
+		OLED_ShowChar(Line, (uint8_t)(Column + i),
+		              (char)(Number / OLED_Pow(10u, (uint32_t)(Length - i - 1u)) % 10u + (uint32_t)'0'));
 	}
 }
 
 /**
-  * @brief  OLED显示数字（十进制，带符号数）
+  * @brief  OLED 显示十进制有符号数字。
   * @param  Line 起始行位置，范围：1~4
   * @param  Column 起始列位置，范围：1~16
-  * @param  Number 要显示的数字，范围：-2147483648~2147483647
-  * @param  Length 要显示数字的长度，范围：1~10
-  * @retval 无
+  * @param  Number 要显示的数字
+  * @param  Length 数字部分长度，范围：1~10
   */
 void OLED_ShowSignedNum(uint8_t Line, uint8_t Column, int32_t Number, uint8_t Length)
 {
-	uint8_t i;
-	uint32_t Number1;
+	uint32_t magnitude;
+
 	if (Number >= 0)
 	{
 		OLED_ShowChar(Line, Column, '+');
-		Number1 = Number;
+		magnitude = (uint32_t)Number;
 	}
 	else
 	{
 		OLED_ShowChar(Line, Column, '-');
-		Number1 = -Number;
+		magnitude = (uint32_t)(-(Number + 1)) + 1u;
 	}
-	for (i = 0; i < Length; i++)							
-	{
-		OLED_ShowChar(Line, Column + i + 1, Number1 / OLED_Pow(10, Length - i - 1) % 10 + '0');
-	}
+
+	OLED_ShowNum(Line, (uint8_t)(Column + 1u), magnitude, Length);
 }
 
 /**
-  * @brief  OLED显示数字（十六进制，正数）
+  * @brief  OLED 显示十六进制数字。
   * @param  Line 起始行位置，范围：1~4
   * @param  Column 起始列位置，范围：1~16
-  * @param  Number 要显示的数字，范围：0~0xFFFFFFFF
-  * @param  Length 要显示数字的长度，范围：1~8
-  * @retval 无
+  * @param  Number 要显示的数字
+  * @param  Length 显示长度，范围：1~8
   */
 void OLED_ShowHexNum(uint8_t Line, uint8_t Column, uint32_t Number, uint8_t Length)
 {
-	uint8_t i, SingleNumber;
-	for (i = 0; i < Length; i++)							
+	uint8_t i;
+	uint8_t single;
+
+	for (i = 0u; i < Length; i++)
 	{
-		SingleNumber = Number / OLED_Pow(16, Length - i - 1) % 16;
-		if (SingleNumber < 10)
+		if ((Column + i) > 16u)
 		{
-			OLED_ShowChar(Line, Column + i, SingleNumber + '0');
+			break;
 		}
-		else
-		{
-			OLED_ShowChar(Line, Column + i, SingleNumber - 10 + 'A');
-		}
+		single = (uint8_t)(Number / OLED_Pow(16u, (uint32_t)(Length - i - 1u)) % 16u);
+		OLED_ShowChar(Line, (uint8_t)(Column + i),
+		              (char)((single < 10u) ? (single + (uint8_t)'0') : (single - 10u + (uint8_t)'A')));
 	}
 }
 
 /**
-  * @brief  OLED显示数字（二进制，正数）
+  * @brief  OLED 显示二进制数字。
   * @param  Line 起始行位置，范围：1~4
   * @param  Column 起始列位置，范围：1~16
-  * @param  Number 要显示的数字，范围：0~1111 1111 1111 1111
-  * @param  Length 要显示数字的长度，范围：1~16
-  * @retval 无
+  * @param  Number 要显示的数字
+  * @param  Length 显示长度，范围：1~16
   */
 void OLED_ShowBinNum(uint8_t Line, uint8_t Column, uint32_t Number, uint8_t Length)
 {
 	uint8_t i;
-	for (i = 0; i < Length; i++)							
+
+	for (i = 0u; i < Length; i++)
 	{
-		OLED_ShowChar(Line, Column + i, Number / OLED_Pow(2, Length - i - 1) % 2 + '0');
+		if ((Column + i) > 16u)
+		{
+			break;
+		}
+		OLED_ShowChar(Line, (uint8_t)(Column + i),
+		              (char)(Number / OLED_Pow(2u, (uint32_t)(Length - i - 1u)) % 2u + (uint32_t)'0'));
 	}
 }
 
 /**
-  * @brief  OLED初始化
-  * @param  无
-  * @retval 无
+  * @brief  OLED 初始化。
   */
 void OLED_Init(void)
 {
-	uint32_t i, j;
-	
-	for (i = 0; i < 1000; i++)			//上电延时
-	{
-		for (j = 0; j < 1000; j++);
-	}
-	
-	OLED_I2C_Init();			//端口初始化
-	
-	OLED_WriteCommand(0xAE);	//关闭显示
-	
-	OLED_WriteCommand(0xD5);	//设置显示时钟分频比/振荡器频率
-	OLED_WriteCommand(0x80);
-	
-	OLED_WriteCommand(0xA8);	//设置多路复用率
-	OLED_WriteCommand(0x3F);
-	
-	OLED_WriteCommand(0xD3);	//设置显示偏移
-	OLED_WriteCommand(0x00);
-	
-	OLED_WriteCommand(0x40);	//设置显示开始行
-	
-	OLED_WriteCommand(0xA1);	//设置左右方向，0xA1正常 0xA0左右反置
-	
-	OLED_WriteCommand(0xC8);	//设置上下方向，0xC8正常 0xC0上下反置
+	Delay_ms(100u);			// 上电等待 OLED 内部复位完成
+	OLED_I2C_Init();		// 硬件 I2C1 + GPIO
 
-	OLED_WriteCommand(0xDA);	//设置COM引脚硬件配置
+	OLED_WriteCommand(0xAE);	// 关闭显示
+
+	OLED_WriteCommand(0xD5);	// 设置显示时钟分频比/振荡器频率
+	OLED_WriteCommand(0x80);
+
+	OLED_WriteCommand(0xA8);	// 设置多路复用率
+	OLED_WriteCommand(0x3F);
+
+	OLED_WriteCommand(0xD3);	// 设置显示偏移
+	OLED_WriteCommand(0x00);
+
+	OLED_WriteCommand(0x40);	// 设置显示开始行
+
+	OLED_WriteCommand(0xA1);	// 设置左右方向，0xA1 正常
+
+	OLED_WriteCommand(0xC8);	// 设置上下方向，0xC8 正常
+
+	OLED_WriteCommand(0xDA);	// 设置 COM 引脚硬件配置
 	OLED_WriteCommand(0x12);
-	
-	OLED_WriteCommand(0x81);	//设置对比度控制
+
+	OLED_WriteCommand(0x81);	// 设置对比度控制
 	OLED_WriteCommand(0xCF);
 
-	OLED_WriteCommand(0xD9);	//设置预充电周期
+	OLED_WriteCommand(0xD9);	// 设置预充电周期
 	OLED_WriteCommand(0xF1);
 
-	OLED_WriteCommand(0xDB);	//设置VCOMH取消选择级别
+	OLED_WriteCommand(0xDB);	// 设置 VCOMH 取消选择级别
 	OLED_WriteCommand(0x30);
 
-	OLED_WriteCommand(0xA4);	//设置整个显示打开/关闭
+	OLED_WriteCommand(0xA4);	// 设置整个显示打开/关闭
 
-	OLED_WriteCommand(0xA6);	//设置正常/倒转显示
+	OLED_WriteCommand(0xA6);	// 设置正常/倒转显示
 
-	OLED_WriteCommand(0x8D);	//设置充电泵
+	OLED_WriteCommand(0x8D);	// 设置充电泵
 	OLED_WriteCommand(0x14);
 
-	OLED_WriteCommand(0xAF);	//开启显示
-		
-	OLED_Clear();				//OLED清屏
+	OLED_WriteCommand(0xAF);	// 开启显示
+
+	OLED_Clear();			// OLED 清屏
 }

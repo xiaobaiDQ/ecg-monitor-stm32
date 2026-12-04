@@ -23,6 +23,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32f10x_it.h"
+#include "ADS1292R.h"
 
 /** @addtogroup STM32F10x_StdPeriph_Template
   * @{
@@ -151,6 +152,20 @@ void SysTick_Handler(void)
 /*void PPP_IRQHandler(void)
 {
 }*/
+
+/**
+  * @brief  ADS1292R DRDY 下降沿（EXTI1）：只置标志，采样搬运在主循环完成。
+  * @param  None
+  * @retval None
+  */
+void EXTI1_IRQHandler(void)
+{
+  if (EXTI_GetITStatus(EXTI_Line1) != RESET)
+  {
+    EXTI_ClearITPendingBit(EXTI_Line1);
+    ADS1292R_IsrDrdy();
+  }
+}
 
 /**
   * @}
