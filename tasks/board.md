@@ -2,8 +2,8 @@
 
 > **防冲突**：并行 Worktree 中的子 Agent **严禁修改本文件**；验收标准、进展、阻塞与 QA 结论写入各自的 `tasks/T-XXX.md`（模板 [000-template.md](./000-template.md)）。风险等级与模型档位规则见 `AGENTS.md`。
 
-**当前里程碑**：M3 固件外设驱动与 Keil 工程集成（T-004 已合入待补审查；T-005 心电前端改 AD8232 进行中）
-**当前风险 / 阻塞**：T-004 未经独立审查即合入 `main`，待补审；方案文档 V2 仍写 ADS1292R，尚未按 AD8232 修订
+**当前里程碑**：M3 固件外设驱动与 Keil 工程集成（T-005 已合入；T-006 波形页进行中）
+**当前风险 / 阻塞**：T-004 未经独立审查即合入 `main`，待补审；T-005 仅通过编译与主机测试，真机未验证；主循环按循环次数计时，界面轮换与心率/告警周期在真机上会偏慢（待另开卡改用 SysTick）；方案文档 V2 与 PRD 仍写 ADS1292R，尚未修订
 
 状态流转：`todo` → `doing` → `review` → `done`（或 `blocked` / 打回 `todo`）
 
@@ -13,7 +13,8 @@
 | T-002 | 搭建 Python/bleak 上位机协议状态机与 SD 解析骨架 | backend | 黄 | L2 | - | [tasks/T-002.md](./T-002.md) | done |
 | T-003 | 掌上便携心电仪外壳 3D 参数化建模、爆炸图与可打印 STL | blender3d | 黄 | L2 | - | [tasks/T-003.md](./T-003.md) | done |
 | T-004 | 完整固件驱动 + Keil 工程集成（OLED I2C1/ADS1292R SPI1/HC08 USART2/SD SPI2） | embedded | 黄 | L2 | T-001 | [tasks/T-004.md](./T-004.md) | review（已合入 `6dd182f`，独立审查待补） |
-| T-005 | 心电前端由 ADS1292R 改为 AD8232（ADC 定时采样驱动 + 主循环适配） | embedded | 黄 | L2 | T-004 | [tasks/T-005.md](./T-005.md) | todo |
+| T-005 | 心电前端由 ADS1292R 改为 AD8232（ADC 定时采样驱动 + 主循环适配） | embedded | 黄 | L2 | T-004 | [tasks/T-005.md](./T-005.md) | done（已合入 `c5be11a`，真机待验证） |
+| T-006 | OLED 心电波形页 + 审查遗留清理 | embedded | 黄 | L2 | T-005 | [tasks/T-006.md](./T-006.md) | todo |
 
 ## 已验收成果索引（项目长期资产，仅老板确认验收通过后由 GM 追加）
 > 半年后想知道“项目已经能做什么”，先查本表；要查“当时怎么做的”，在 Orca 右侧 `Agent Session History` 按短标题搜回原聊天。
@@ -23,3 +24,4 @@
 | 2026-11-26 | 老白·心电 搭建STM32固件骨架与主机单测 | STM32F103 分层固件骨架（`Core`/`bsp`/`drivers`/`config`）、零动态内存纯 C 核心（`crc16_modbus`/`ecg_pipeline`/`hr_detector`/`ble_link`/`record_store`/`alarm`）、Keil MDK 接入指引与 `Monitoring_Lora` 差异对照 | `mingw64 gcc -std=c99 -Wall -Wextra -Werror` 编译与 `tests/firmware/run.ps1` 实测 1830 断言全 PASS（含 V2 7.2 标准帧与 60/90/120 BPM QRS） | `firmware/`、`tests/firmware/`（`98fb547`） |
 | 2026-11-26 | 老白·心电 搭建Python上位机与SD解析骨架 | Python/`bleak` 字节流重组状态机（`AA 55` + `CRC-16/MODBUS`）、SD `.ECG`（64 B `ECG1` + 512 B `EB01`）解析与 CSV 导出、离线 `--mock` 模拟流 CLI | `python -m unittest discover -s tests/pc_host -v` 实测 52 项全 PASS（含 V2 7.2 标准帧、分片粘包与坏块容错），`pc_host mock` 实测通过 | `pc_host/`、`tests/pc_host/`（`57a240e`） |
 | 2026-11-26 | 老白·心电 掌上便携外壳3D建模与渲染 | 方案 A `96×64×28 mm` 掌上圆角上下两层 M3 螺丝壳参数化 `bpy` 脚本、单工作文件 `.blend`、3 件可切片 STL（上盖/底壳/按键帽）与 4 张 1600×1200 多视角/内部爆炸渲染图 | 三件 STL 非流形边为 0、16 组模块穿模 0 处、逐孔贯通自检通过，4 张渲染图经 GM 与小霸总目检验收通过 | `scripts/blender/ecg_enclosure_a.py`、`assets/3d/`（`7646cfc`） |
+| 2026-12-04 | 老白·心电 心电前端改AD8232与界面轮换 | Keil MDK 工程（标准外设库，ARM Compiler 6）内全外设驱动：OLED 硬件 I2C1、AD8232 心电采集（TIM3 触发 ADC1 500 SPS）、HC-08、microSD、按键/蜂鸣器/LED；`ecg_pipeline` 新增 µV 入口；两个文本界面每 3 s 自动轮换 | 主机单测 2680 条断言全通过；Keil 命令行编译 0 错误 0 警告；独立盲审通过（审查官—老包）。**仅到编译与主机测试为止，真机未验证**；三项数值（模块增益、输出中点、脱落电平）为待实测占位 | `firmware/mdk/`、`firmware/services/`（`c5be11a`） |
