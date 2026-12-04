@@ -13,9 +13,9 @@
 firmware/
   config/board_config.h     引脚、频率、阈值、编译开关（唯一集中定义）
   Core/main.c               裸机前后台调度骨架（不依赖 HAL 头文件）
-  Core/app.h                DRDY 中断钩子声明
+  Core/app.h                AD8232 采样中断钩子声明
   bsp/                      时钟、GPIO、SPI、I2C、UART、1 ms 时基（桩）
-  drivers/                  ads1292r、ssd1306、hc08、sdcard（桩）
+  drivers/                  hc08、ssd1306、sdcard（桩）
   services/                 纯 C99 核心，零硬件依赖、零动态内存：
     ecg_types.h             数据契约（V2 2.4 / 8.2）
     crc16_modbus.*          CRC-16/MODBUS
@@ -29,8 +29,8 @@ firmware/
 数据流与 V2 第 2.1 / 5.5 节一致：
 
 ```text
-DRDY ISR -> ads1292r_read_data -> ecg_pipeline_push_from_isr(环形缓冲)
-主循环   -> pop -> hr_detector / record_store / ble_link -> OLED / SD / HC-08
+TIM3 500 Hz -> ADC1 EOC ISR -> AD8232_IsrSample -> ecg_pipeline_push_uv_from_isr(环形缓冲)
+主循环   -> pop -> hr_detector / ecg_waveform / record_store / ble_link -> OLED / SD / HC-08
          -> alarm 状态机 -> 蜂鸣器 / LED
 ```
 
@@ -78,8 +78,8 @@ RESULT: PASS
 
 1. 用 STM32CubeMX 新建 `STM32F103C8Tx` 工程：
    - HSE 8 MHz → PLL ×9 → 72 MHz；APB2 72 MHz、APB1 36 MHz；
-   - 按 `board_config.h` 配置 SPI1（ADS1292R，模式 1，2.25 MHz）、SPI2（microSD）、
-     I2C1（PB6/PB7，400 kHz）、USART2（PA2/PA3，115200 8N1）、EXTI1（PA1 下降沿）、
+   - 按 `board_config.h` 配置 ADC1（PA0，TIM3 TRGO 触发，500 SPS）、SPI2（microSD）、
+     I2C1（PB6/PB7，400 kHz）、USART2（PA2/PA3，115200 8N1）、
      SysTick 1 ms、IWDG 2 s；
    - 在 Project 设置勾选 *Generate peripheral initialization as a pair of `.c/.h`
      files per peripheral*，便于 `bsp_*` 直接调用 `MX_SPI1_Init()` 等；
@@ -92,7 +92,7 @@ RESULT: PASS
    semihosting/`printf` 浮点支持；不要开 `--specs=nano` 之外的额外库。
 4. 中断接线（只改 CubeMX 生成文件的 `USER CODE` 区）：
    - `SysTick_Handler()` → `bsp_tim_tick_isr()`；
-   - `EXTI1_IRQHandler()` → 清标志后调用 `ecg_app_on_drdy_isr()`；
+   - `ADC1_2_IRQHandler()` → 清 EOC 后调用 `AD8232_IsrSample()`（TIM3 触发 500 SPS）；
    - `IWDG` 初始化后由主循环末尾喂狗（当前 `main.c` 留 TODO）。
 5. `bsp_*` 桩逐个替换为 HAL 实现后，`drivers/` 再按实物手册补寄存器配置。
    本骨架刻意未包含 HAL 源码与 `.uvprojx`，避免给出未经 Keil 编译验证的“可烧录工程”。
@@ -120,7 +120,7 @@ RESULT: PASS
 | 串口 | `PB10/PB11` USART3 | `PA2/PA3` USART2 |
 | 按键 | 旧工程自定义 | `PB5/PB8/PB9`，低有效上拉 |
 | 指示灯 | — | `PB11`，高有效 |
-| 心电前端 | 无 | SPI1 `PA4~PA7` + DRDY `PA1` + RESET `PB0` + START `PA8` |
+| 心电前端 | 无 | AD8232：OUTPUT `PA0`（ADC1_IN0）+ LO- `PA1` + LO+ `PB0`，SDN 不接 |
 | microSD | 无 | SPI2 `PB12~PB15` |
 
 另注：`PA15/PB3/PB4` 默认复用 JTAG，本项目暂不占用；`BOOT0` 需 10 kΩ 下拉。
@@ -134,18 +134,18 @@ RESULT: PASS
 2. **采样环 RAM**：V2 预算按 512 × 4 B ≈ 2 KB 估算；为保留每样本 flags 与全局序号
    （溢出后可检测丢样），实际静态占用为 `uv 2 KB + flags 0.5 KB + index 2 KB = 4.5 KB`。
    全系统静态 RAM 估算仍 < 20 KB，`-Os` 链接后需以 map 复核。
-3. **导联脱落位**：ADS1292R 状态字/LOFF_STAT 位定义待 TI SBAS502 复核，`ecg_pipeline`
-   不解析未核实的位；由驱动读 LOFF_STAT 后调用 `ecg_pipeline_note_lead_off()` 注入，
-   去抖在采样管道内按 500 SPS 完成。饱和判定按 V2 6.1 的码值幅度（±8388600）实现。
-4. **未实现/待接入**：HAL 初始化、ADS1292R 寄存器值、SSD1306 初始化序列、FatFs、
-   HC-08 波特率与 STATE 有效电平、UI/settings 模块、IWDG 喂狗点、按键消抖。
-5. **测试边界**：主机单测只覆盖 `services/` 的纯逻辑；SPI/I²C/UART 时序、DRDY 抖动、
+3. **导联脱落位**：AD8232 的 LO-/LO+ 有效电平待实测，`ecg_pipeline` 只做去抖；
+   驱动每样本读 `BOARD_AD8232_LO_*` 引脚后调用 `ecg_pipeline_note_lead_off()` 注入，
+   去抖在采样管道内按 500 SPS 完成。饱和判定按 ADC 码值接近 0 / 满量程实现。
+4. **未实现/待接入**：HAL 骨架与 Keil 工程的接线、AD8232 增益/输出中点/LO 有效电平标定、
+   SSD1306 初始化序列、FatFs、HC-08 波特率与 STATE 有效电平、IWDG 喂狗点、按键消抖。
+5. **测试边界**：主机单测只覆盖 `services/` 的纯逻辑；ADC/I²C/UART 时序、500 SPS 节拍抖动、
    SD 写卡阻塞、BLE 空口送达均未验证（V2 第 7.6 节送达证据层级）。
 
 ## 6. 待真机确认清单（摘自硬件真相源第 4 节）
 
-- [ ] ADS1292R ID 值、CONFIG/CH/RLD/LOFF 寄存器位值与脱落电流档位；
-- [ ] DRDY 实际频率 500 Hz、SPI 模式 1 与 2.25 MHz 下的 9 字节读取时序；
+- [ ] AD8232 输出中点码值、模块实际增益与 LO-/LO+ 有效电平；
+- [ ] TIM3 实际 500 SPS 节拍、ADC1 采样时序与环缓冲溢出计数；
 - [ ] 导联脱落检测在实物电极上的阈值与抖动；
 - [ ] SSD1306 屏模组初始化序列与 I²C 400 kHz 稳定性；
 - [ ] HC-08 出厂波特率、GATT UUID、STATE 引脚有效电平；
@@ -154,7 +154,7 @@ RESULT: PASS
 
 ## 7. 红线提醒
 
-- 不得凭记忆填写 ADS1292R 寄存器位值；未核实前保持 `TODO(HW)`。
+- 不得凭记忆填写 AD8232/ADC 的增益、中点或有效电平；未核实前保持 `TODO(HW)`。
 - 不得在未获老板单独确认前执行烧录、擦除或修改 Bootloader/OTA。
 - 引脚变更必须先更新 `docs/hardware/README.md`（由 GM/老板确认），再改
   `board_config.h`；禁止直接改硬件真相源。

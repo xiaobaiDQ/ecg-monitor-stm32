@@ -9,8 +9,8 @@ bool bsp_spi_init(bsp_spi_bus_t bus, uint32_t clock_hz, uint8_t mode)
     (void)bus;
     (void)clock_hz;
     (void)mode;
-    /* TODO(HW): SPI1 分频 32 -> 2.25 MHz 模式 1；SPI2 初始化 400 kHz、运行 ≤18 MHz 模式 0。
-       具体分频须按实际 SYSCLK 计算并核对不超过 ADS1292R 的 4 MHz 上限。 */
+    /* TODO(HW): SPI2 初始化 400 kHz、运行 ≤18 MHz 模式 0；SPI1 当前预留，
+       接入外设时按实际 SYSCLK 计算分频并核对其速率上限。 */
     return false;
 }
 
@@ -21,7 +21,7 @@ bool bsp_spi_transfer(bsp_spi_bus_t bus, const uint8_t *tx, uint8_t *rx,
     (void)tx;
     (void)rx;
     (void)len;
-    /* TODO(HW): 阻塞式全双工传输，带超时；DRDY 中断内只读 9 字节。 */
+    /* TODO(HW): 阻塞式全双工传输，带超时；中断上下文只做小批量搬运。 */
     return false;
 }
 

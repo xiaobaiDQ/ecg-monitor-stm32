@@ -32,6 +32,7 @@
 #include "Buzzer.h"
 
 #include "ecg_pipeline.h"
+#include "ecg_waveform.h"
 #include "hr_detector.h"
 #include "ble_link.h"
 #include "alarm.h"
@@ -47,10 +48,14 @@
 #define SD_RAW_START_BLOCK      2048u
 
 /* 显示界面：暂无按键模块，按固定顺序每 BOARD_UI_PAGE_ROTATE_MS 自动轮换。
- * 界面内容均来自原 main.c 已有的状态/自检信息，不新增业务界面。 */
+ * 顺序：运行状态页 → 波形页 → 开机自检页 → 循环。 */
 #define UI_PAGE_STATUS          0u
-#define UI_PAGE_SELFTEST        1u
-#define UI_PAGE_COUNT           2u
+#define UI_PAGE_WAVE            1u
+#define UI_PAGE_SELFTEST        2u
+#define UI_PAGE_COUNT           3u
+
+/* 波形页版式：上方 48 px（OLED 第 0~5 页）画波形，下方第 4 行（第 6~7 页）文字。 */
+#define WAVE_PAGE_TOP_PAGES     6u
 
 static uint8_t  s_tx_frame[BLE_LINK_MAX_FRAME_BYTES];
 
@@ -63,6 +68,9 @@ static uint8_t  s_sd_write_error;
 static uint16_t s_disp_hr_x10 = 0xFFFFu;
 static uint8_t  s_disp_line3_valid;
 static char     s_disp_line3[17];
+/* 波形页第 4 行缓存（与状态页第 3 行分开，互不干扰） */
+static uint8_t  s_disp_wave_valid;
+static char     s_disp_wave[17];
 
 /* AD8232/ADC 初始化失败：停止采集并在状态行保留错误提示。 */
 static uint8_t  s_afe_fault;
@@ -77,6 +85,8 @@ static void SD_RawFlush(void);
 static void Display_ShowPageFrame(uint8_t page);
 static void Display_UpdateHr(uint16_t hr_x10, bool valid);
 static void Display_UpdateStatus(const char *line3);
+static void Display_UpdateWaveStatus(const char *line4);
+static void Display_DrawWavePage(uint16_t hr_x10, bool hr_valid);
 static void App_HandleKey(uint8_t key, uint32_t now_ms);
 
 /**
@@ -147,13 +157,22 @@ static void SD_RawFlush(void)
 static void Display_ShowPageFrame(uint8_t page)
 {
 	OLED_Clear();
-	OLED_ShowString(1, 1, (page == UI_PAGE_SELFTEST) ? "ECG SELFTEST" : "ECG MONITOR");
-	OLED_ShowString(2, 1, "HR:--- BPM");
-	OLED_ShowString(4, 2, "K1:MUTE K2:REC");
 
 	/* 0xFFFE 与 ECG_HR_INVALID(0xFFFF) 不同，强制下一次刷新重画第 2 行 */
 	s_disp_hr_x10 = 0xFFFEu;
 	s_disp_line3_valid = 0u;
+	s_disp_wave_valid = 0u;
+
+	if (page == UI_PAGE_WAVE)
+	{
+		/* 波形页上方 48 px 由 Display_DrawWavePage() 在同一次刷新区间内画满，
+		   下方第 4 行文字随后补齐；此处只负责清掉上一页残字。 */
+		return;
+	}
+
+	OLED_ShowString(1, 1, (page == UI_PAGE_SELFTEST) ? "ECG SELFTEST" : "ECG MONITOR");
+	OLED_ShowString(2, 1, "HR:--- BPM");
+	OLED_ShowString(4, 2, "K1:MUTE K2:REC");
 }
 
 /**
@@ -218,6 +237,133 @@ static void Display_UpdateStatus(const char *line3)
 
 	memcpy(s_disp_line3, padded, sizeof(padded));
 	s_disp_line3_valid = 1u;
+}
+
+/**
+  * @brief  只在波形页第 4 行文字变化时刷新（16 列，短文本补空格）。
+  */
+static void Display_UpdateWaveStatus(const char *line4)
+{
+	char padded[17];
+	uint8_t i;
+	uint8_t ended = 0u;
+
+	for (i = 0u; i < 16u; i++)
+	{
+		if ((ended == 0u) && (line4[i] == '\0'))
+		{
+			ended = 1u;
+		}
+		padded[i] = (ended != 0u) ? ' ' : line4[i];
+	}
+	padded[16] = '\0';
+
+	for (i = 0u; i < 16u; i++)
+	{
+		if ((s_disp_wave_valid != 0u) && (s_disp_wave[i] == padded[i]))
+		{
+			continue;
+		}
+		OLED_ShowChar(4, (uint8_t)(i + 1u), padded[i]);
+	}
+
+	memcpy(s_disp_wave, padded, sizeof(padded));
+	s_disp_wave_valid = 1u;
+}
+
+/**
+  * @brief  组装波形页第 4 行：心率 + 当前状态（来自状态页已有信息）。
+  */
+static void Display_FormatWaveLine(char *line4, uint16_t hr_x10, bool hr_valid)
+{
+	uint16_t bpm;
+	const char *state;
+	uint8_t i;
+
+	for (i = 0u; i < 16u; i++)
+	{
+		line4[i] = ' ';
+	}
+	line4[16] = '\0';
+
+	(void)memcpy(line4, "HR:", 3u);
+	if ((!hr_valid) || (hr_x10 == ECG_HR_INVALID))
+	{
+		line4[3] = '-';
+		line4[4] = '-';
+		line4[5] = '-';
+	}
+	else
+	{
+		bpm = (uint16_t)((hr_x10 + 5u) / 10u);
+		if (bpm > 999u)
+		{
+			bpm = 999u;
+		}
+		line4[3] = (bpm >= 100u) ? (char)('0' + (bpm / 100u)) : ' ';
+		line4[4] = (char)('0' + ((bpm / 10u) % 10u));
+		line4[5] = (char)('0' + (bpm % 10u));
+	}
+	line4[6] = ' ';
+
+	if (s_afe_fault != 0u)
+	{
+		state = "ERR ";
+	}
+	else if (ecg_pipeline_lead_off())
+	{
+		state = "LOFF";
+	}
+	else
+	{
+		switch (alarm_state())
+		{
+			case ALARM_HIGH:     state = "HIGH"; break;
+			case ALARM_LOW:      state = "LOW "; break;
+			case ALARM_SILENCED: state = "MUTE"; break;
+			default:             state = "NORM"; break;
+		}
+	}
+	(void)memcpy(&line4[7], state, 4u);
+}
+
+/**
+  * @brief  画波形页：上方 48 px 波形 + 下方第 4 行文字。
+  * @note   每 100 ms 只重画上方 6 页（768 B）；文字行由缓存判断是否变化。
+  *         波形列 x = 1~125，左右各留 1~2 像素边距。
+  */
+static void Display_DrawWavePage(uint16_t hr_x10, bool hr_valid)
+{
+	char line4[17];
+	int16_t prev_y = -1;
+	uint8_t col;
+
+	OLED_BufferClear();
+	for (col = 0u; col < (uint8_t)ECG_WAVEFORM_COLUMNS; col++)
+	{
+		int16_t y = ecg_waveform_column(col);
+		uint8_t x = (uint8_t)(col + 1u);
+
+		if (y >= 0)
+		{
+			if (prev_y >= 0)
+			{
+				OLED_DrawLine((uint8_t)(x - 1u), (uint8_t)prev_y,
+				              x, (uint8_t)y, 1u);
+			}
+			else
+			{
+				OLED_DrawPixel(x, (uint8_t)y, 1u);
+			}
+		}
+		/* 无效列置 -1：下一段有效波形重新起笔，不跨空隙连线。 */
+		prev_y = y;
+	}
+
+	(void)OLED_BufferFlushPages(0u, (uint8_t)WAVE_PAGE_TOP_PAGES);
+
+	Display_FormatWaveLine(line4, hr_x10, hr_valid);
+	Display_UpdateWaveStatus(line4);
 }
 
 /**
@@ -290,6 +436,7 @@ int main(void)
 
 	/* services 层先初始化，外设失败也能给出明确显示 */
 	ecg_pipeline_init();
+	ecg_waveform_init();
 	hr_detector_init();
 	ble_link_init();
 	alarm_init();
@@ -340,6 +487,8 @@ int main(void)
 		{
 			uint8_t flags = 0u;
 
+			/* 波形换算与界面无关，始终按 4:1 抽点，切页时不丢历史 */
+			ecg_waveform_push_sample(&sample);
 			hr_detector_feed(&sample);
 
 			if ((sample.flags & ECG_SAMPLE_FLAG_LEAD_OFF) != 0u)
@@ -419,53 +568,62 @@ int main(void)
 				s_ui_page_dirty = 1u;
 			}
 
-			/* 整屏框架、心率、状态行在同一刷新周期内补齐 */
+			/* 整屏框架在同一刷新周期内补齐 */
 			if (s_ui_page_dirty != 0u)
 			{
 				Display_ShowPageFrame(s_ui_page);
 				s_ui_page_dirty = 0u;
 			}
-			Display_UpdateHr(hr_x10, hr_valid);
 
-			if (s_ui_page == UI_PAGE_SELFTEST)
+			if (s_ui_page == UI_PAGE_WAVE)
 			{
-				/* 自检页：保留原开机页的 ADC / SD 结果 */
-				(void)memset(line3, 0, sizeof(line3));
-				if (s_afe_fault != 0u)
-				{
-					(void)memcpy(line3, "ADC:ERR", 7u);
-				}
-				else
-				{
-					sd = (SD_IsReady() == 0u) ? "NO" :
-					     ((s_sd_write_error != 0u) ? "ER" : "OK");
-					(void)memcpy(line3, "ADC:OK SD:", 10u);
-					(void)memcpy(&line3[10], sd, 2u);
-				}
-				Display_UpdateStatus(line3);
-			}
-			else if (s_afe_fault != 0u)
-			{
-				/* 前端初始化失败：停止采集后保留错误提示 */
-				Display_UpdateStatus("ADC ERR");
+				/* 波形页：上方 48 px 波形 + 下方一行心率/状态，每 100 ms 刷新 */
+				Display_DrawWavePage(hr_x10, hr_valid);
 			}
 			else
 			{
-				sd = (SD_IsReady() == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
-				switch (alarm_state())
+				Display_UpdateHr(hr_x10, hr_valid);
+
+				if (s_ui_page == UI_PAGE_SELFTEST)
 				{
-					case ALARM_HIGH:     alm = "HIGH"; break;
-					case ALARM_LOW:      alm = "LOW";  break;
-					case ALARM_SILENCED: alm = "MUTE"; break;
-					default:             alm = "NORM"; break;
+					/* 自检页：保留原开机页的 ADC / SD 结果 */
+					(void)memset(line3, 0, sizeof(line3));
+					if (s_afe_fault != 0u)
+					{
+						(void)memcpy(line3, "ADC:ERR", 7u);
+					}
+					else
+					{
+						sd = (SD_IsReady() == 0u) ? "NO" :
+						     ((s_sd_write_error != 0u) ? "ER" : "OK");
+						(void)memcpy(line3, "ADC:OK SD:", 10u);
+						(void)memcpy(&line3[10], sd, 2u);
+					}
+					Display_UpdateStatus(line3);
 				}
-				(void)memset(line3, 0, sizeof(line3));
-				(void)memcpy(line3, "SD:", 3u);
-				(void)memcpy(&line3[3], sd, 2u);
-				(void)memcpy(&line3[6], record_store_active() ? "REC" : "---", 3u);
-				(void)memcpy(&line3[10], "A:", 2u);
-				(void)memcpy(&line3[12], alm, 4u);
-				Display_UpdateStatus(line3);
+				else if (s_afe_fault != 0u)
+				{
+					/* 前端初始化失败：停止采集后保留错误提示 */
+					Display_UpdateStatus("ADC ERR");
+				}
+				else
+				{
+					sd = (SD_IsReady() == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
+					switch (alarm_state())
+					{
+						case ALARM_HIGH:     alm = "HIGH"; break;
+						case ALARM_LOW:      alm = "LOW";  break;
+						case ALARM_SILENCED: alm = "MUTE"; break;
+						default:             alm = "NORM"; break;
+					}
+					(void)memset(line3, 0, sizeof(line3));
+					(void)memcpy(line3, "SD:", 3u);
+					(void)memcpy(&line3[3], sd, 2u);
+					(void)memcpy(&line3[6], record_store_active() ? "REC" : "---", 3u);
+					(void)memcpy(&line3[10], "A:", 2u);
+					(void)memcpy(&line3[12], alm, 4u);
+					Display_UpdateStatus(line3);
+				}
 			}
 		}
 

@@ -815,6 +815,26 @@
               <FilePath>..\services\ecg_types.h</FilePath>
             </File>
             <File>
+              <FileName>ecg_waveform.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\services\ecg_waveform.c</FilePath>
+            </File>
+            <File>
+              <FileName>ecg_waveform.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\services\ecg_waveform.h</FilePath>
+            </File>
+            <File>
+              <FileName>ad8232_scale.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\services\ad8232_scale.c</FilePath>
+            </File>
+            <File>
+              <FileName>ad8232_scale.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\services\ad8232_scale.h</FilePath>
+            </File>
+            <File>
               <FileName>hr_detector.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\services\hr_detector.c</FilePath>

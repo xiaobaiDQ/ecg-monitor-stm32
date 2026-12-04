@@ -1,6 +1,6 @@
 /**
  * @file    bsp_spi.h
- * @brief   SPI 抽象：SPI1 接 ADS1292R（2.25 MHz，模式 1），SPI2 接 microSD（≤18 MHz，模式 0）。
+ * @brief   SPI 抽象：SPI1 为辅助/预留总线（当前 AD8232 走 ADC1，不使用 SPI1），SPI2 接 microSD（≤18 MHz，模式 0）。
  */
 #ifndef BSP_SPI_H
 #define BSP_SPI_H
@@ -9,13 +9,13 @@
 #include <stdbool.h>
 
 typedef enum {
-    BSP_SPI_ADS1292R = 0,   /* SPI1 */
-    BSP_SPI_SDCARD          /* SPI2 */
+    BSP_SPI_AUX = 0,   /* SPI1：辅助/预留，当前无外设占用 */
+    BSP_SPI_SDCARD     /* SPI2 */
 } bsp_spi_bus_t;
 
 /**
  * @brief 初始化总线。
- * @param mode CPOL/CPHA 组合：0=模式0，1=模式1（ADS1292R 用模式 1）。
+ * @param mode CPOL/CPHA 组合：0=模式0，1=模式1（microSD 用模式 0）。
  */
 bool bsp_spi_init(bsp_spi_bus_t bus, uint32_t clock_hz, uint8_t mode);
 

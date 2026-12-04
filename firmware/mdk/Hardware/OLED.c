@@ -9,6 +9,7 @@
  * 所有总线等待均带轮询上限：超时后软件复位 I2C1 并放弃本次显示更新，绝不无限等待。
  */
 #include "stm32f10x.h"
+#include <string.h>
 #include "OLED_Font.h"
 #include "OLED.h"
 #include "board_config.h"
@@ -22,6 +23,9 @@
 #define OLED_CTRL_DATA          0x40u
 
 static const uint8_t OLED_ZeroPage[BOARD_OLED_WIDTH] = { 0 };
+
+/* 128×64 单色显存：8 页 × 128 列，共 1 KB，静态分配。文本接口不经此缓冲。 */
+static uint8_t OLED_GRAM[OLED_GRAM_PAGES][BOARD_OLED_WIDTH];
 
 static uint8_t OLED_I2C_WaitEvent(uint32_t event);
 static void OLED_I2C_Recover(void);
@@ -187,6 +191,125 @@ void OLED_Clear(void)
 		OLED_SetCursor(page, 0u);
 		(void)OLED_I2C_Write(OLED_CTRL_DATA, OLED_ZeroPage, BOARD_OLED_WIDTH);
 	}
+}
+
+/**
+  * @brief  清空 1 KB 显存（只改内存，不写屏）。
+  */
+void OLED_BufferClear(void)
+{
+	(void)memset(OLED_GRAM, 0, sizeof(OLED_GRAM));
+}
+
+/**
+  * @brief  在显存上画一个点。
+  * @param  x 列坐标，范围：0~127
+  * @param  y 行坐标，范围：0~63
+  * @param  color 0 熄灭，非 0 点亮
+  */
+void OLED_DrawPixel(uint8_t x, uint8_t y, uint8_t color)
+{
+	uint8_t page;
+	uint8_t mask;
+
+	if ((x >= (uint8_t)BOARD_OLED_WIDTH) || (y >= (uint8_t)BOARD_OLED_HEIGHT))
+	{
+		return;
+	}
+
+	page = (uint8_t)(y >> 3);
+	mask = (uint8_t)(1u << (y & 0x07u));
+	if (color != 0u)
+	{
+		OLED_GRAM[page][x] |= mask;
+	}
+	else
+	{
+		OLED_GRAM[page][x] &= (uint8_t)~mask;
+	}
+}
+
+/**
+  * @brief  在显存上画线（Bresenham），相邻点之间连续。
+  * @note   任一端点越界时仍按坐标裁剪后的线段绘制，不写越界显存。
+  */
+void OLED_DrawLine(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1, uint8_t color)
+{
+	int16_t dx;
+	int16_t dy;
+	int16_t sx;
+	int16_t sy;
+	int16_t err;
+	int16_t e2;
+	int16_t x = (int16_t)x0;
+	int16_t y = (int16_t)y0;
+
+	dx = (int16_t)((x1 >= x0) ? ((int16_t)x1 - (int16_t)x0) : ((int16_t)x0 - (int16_t)x1));
+	dy = (int16_t)((y1 >= y0) ? ((int16_t)y1 - (int16_t)y0) : ((int16_t)y0 - (int16_t)y1));
+	dy = (int16_t)-dy;
+	sx = (x0 < x1) ? 1 : -1;
+	sy = (y0 < y1) ? 1 : -1;
+	err = (int16_t)(dx + dy);
+
+	for (;;)
+	{
+		OLED_DrawPixel((uint8_t)x, (uint8_t)y, color);
+		if ((x == (int16_t)x1) && (y == (int16_t)y1))
+		{
+			break;
+		}
+		e2 = (int16_t)(err * 2);
+		if (e2 >= dy)
+		{
+			err = (int16_t)(err + dy);
+			x = (int16_t)(x + sx);
+		}
+		if (e2 <= dx)
+		{
+			err = (int16_t)(err + dx);
+			y = (int16_t)(y + sy);
+		}
+	}
+}
+
+/**
+  * @brief  把显存中连续若干页写到屏幕。
+  * @note   每个页一次 I2C 事务（定位 + 128 B 突发）；任一页超时立即放弃
+  *         剩余页并返回 0，不无限等待。
+  */
+uint8_t OLED_BufferFlushPages(uint8_t first_page, uint8_t page_count)
+{
+	uint16_t end_page;
+	uint8_t page;
+
+	if ((first_page >= (uint8_t)OLED_GRAM_PAGES) || (page_count == 0u))
+	{
+		return 0u;
+	}
+
+	end_page = (uint16_t)first_page + (uint16_t)page_count;
+	if (end_page > (uint16_t)OLED_GRAM_PAGES)
+	{
+		return 0u;
+	}
+
+	for (page = first_page; page < (uint8_t)end_page; page++)
+	{
+		OLED_SetCursor(page, 0u);
+		if (OLED_I2C_Write(OLED_CTRL_DATA, OLED_GRAM[page], BOARD_OLED_WIDTH) == 0u)
+		{
+			return 0u;
+		}
+	}
+	return 1u;
+}
+
+/**
+  * @brief  把整块 1 KB 显存写到屏幕。
+  */
+uint8_t OLED_BufferFlush(void)
+{
+	return OLED_BufferFlushPages(0u, (uint8_t)OLED_GRAM_PAGES);
 }
 
 /**
@@ -387,5 +510,6 @@ void OLED_Init(void)
 
 	OLED_WriteCommand(0xAF);	// 开启显示
 
+	OLED_BufferClear();		// 显存清零，避免上电残留随机图案
 	OLED_Clear();			// OLED 清屏
 }

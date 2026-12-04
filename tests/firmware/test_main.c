@@ -19,6 +19,8 @@ int main(void)
 
     test_crc16_run();
     test_ecg_pipeline_run();
+    test_ecg_waveform_run();
+    test_ad8232_scale_run();
     test_ble_link_run();
     test_record_store_run();
     test_hr_detector_run();
