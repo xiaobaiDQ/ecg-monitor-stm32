@@ -1,9 +1,9 @@
 /**
  * @file    AD8232.h
- * @brief   AD8232 单导联心电前端驱动（TIM3 定时触发 ADC1 通道 0）。
+ * @brief   AD8232 单导联心电前端驱动（TIM3 定时触发 ADC1 通道 4）。
  *
  * 引脚（docs/hardware/README.md 第 2 节，board_config.h 集中定义）：
- *   OUTPUT = PA0（ADC1_IN0）  LO- = PA1  LO+ = PB0  SDN 不接。
+ *   OUTPUT = PA4（ADC1_IN4）  LO- = PA5  LO+ = PA6  SDN 不接。
  *
  * 采样链路：
  *   TIM3 更新事件（TRGO，500 Hz）→ ADC1 外部触发单次转换
@@ -27,7 +27,7 @@ typedef enum {
 } ad8232_status_t;
 
 /**
- * @brief  初始化 PA0 模拟输入、LO-/LO+ 输入、ADC1 校准与 TIM3 500 Hz 触发。
+ * @brief  初始化 PA4 模拟输入、LO-/LO+ 输入、ADC1 校准与 TIM3 500 Hz 触发。
  * @retval AD8232_OK 采样已启动；AD8232_ERR_ADC_CAL ADC 校准超时（采样未启动）。
  */
 ad8232_status_t AD8232_Init(void);

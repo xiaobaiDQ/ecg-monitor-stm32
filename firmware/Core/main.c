@@ -48,7 +48,7 @@ static void fault_stop(void)
 
 static void board_gpio_setup(void)
 {
-    /* AD8232：OUTPUT(PA0) 由 ADC 驱动配置为模拟输入；LO-/LO+ 为上拉输入，
+    /* AD8232：OUTPUT(PA4) 由 ADC 驱动配置为模拟输入；LO-/LO+ 为上拉输入，
        有效电平待实测。 */
     (void)bsp_gpio_config(BOARD_AD8232_LO_MINUS_PORT, BOARD_AD8232_LO_MINUS_PIN,
                           BSP_GPIO_MODE_IN_PULLUP);

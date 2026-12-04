@@ -64,7 +64,7 @@ static void AD8232_EnablePortClock(board_gpio_port_t port)
 }
 
 /**
-  * @brief  PA0 模拟输入；LO-/LO+ 上拉输入（有效电平待实测）。
+  * @brief  PA4 模拟输入；LO-/LO+ 上拉输入（有效电平待实测）。
   */
 static void AD8232_GpioInit(void)
 {
@@ -74,7 +74,7 @@ static void AD8232_GpioInit(void)
 	AD8232_EnablePortClock(BOARD_AD8232_LO_MINUS_PORT);
 	AD8232_EnablePortClock(BOARD_AD8232_LO_PLUS_PORT);
 
-	/* OUTPUT：模拟输入，交由 ADC1_IN0 采样 */
+	/* OUTPUT：模拟输入，交由 ADC1_IN4 采样 */
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AIN;
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_2MHz;
 	GPIO_InitStructure.GPIO_Pin = AD8232_OUT_PIN_MASK;
@@ -112,7 +112,7 @@ static ad8232_status_t AD8232_AdcInit(void)
 	ADC_InitStructure.ADC_NbrOfChannel = 1u;
 	ADC_Init(ADC1, &ADC_InitStructure);
 
-	ADC_RegularChannelConfig(ADC1, ADC_Channel_0, 1u, ADC_SampleTime_55Cycles5);
+	ADC_RegularChannelConfig(ADC1, BOARD_AD8232_ADC_CHANNEL, 1u, ADC_SampleTime_55Cycles5);
 	ADC_ExternalTrigConvCmd(ADC1, ENABLE);
 
 	ADC_Cmd(ADC1, ENABLE);
