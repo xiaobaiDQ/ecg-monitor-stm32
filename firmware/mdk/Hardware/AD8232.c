@@ -9,6 +9,7 @@
 #include "stm32f10x.h"
 #include "AD8232.h"
 #include "board_config.h"
+#include "ad8232_scale.h"
 #include "ecg_pipeline.h"
 
 /* ADC 校准最长等待循环数（72 MHz 下远大于校准所需时间，避免死等硬件）。 */
@@ -28,6 +29,39 @@ static void AD8232_TimInit(void);
 static void AD8232_NvicInit(void);
 static uint8_t AD8232_ReadLeadOffRaw(void);
 static uint8_t AD8232_ReadPin(GPIO_TypeDef *port, uint16_t pin);
+static GPIO_TypeDef *AD8232_PortOf(board_gpio_port_t port);
+static void AD8232_EnablePortClock(board_gpio_port_t port);
+
+/**
+  * @brief  board_config.h 的端口枚举映射到 StdPeriph 的 GPIOx 指针。
+  * @note   引脚与端口只在 board_config.h 定义，本文件不再直接写 GPIOA/GPIOB。
+  */
+static GPIO_TypeDef *AD8232_PortOf(board_gpio_port_t port)
+{
+	switch (port)
+	{
+		case BOARD_GPIO_PORT_A: return GPIOA;
+		case BOARD_GPIO_PORT_B: return GPIOB;
+		case BOARD_GPIO_PORT_C: return GPIOC;
+		case BOARD_GPIO_PORT_D: return GPIOD;
+		default:                return GPIOA;
+	}
+}
+
+/**
+  * @brief  按 board_config.h 的端口定义使能对应 GPIO 时钟。
+  */
+static void AD8232_EnablePortClock(board_gpio_port_t port)
+{
+	switch (port)
+	{
+		case BOARD_GPIO_PORT_A: RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE); break;
+		case BOARD_GPIO_PORT_B: RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE); break;
+		case BOARD_GPIO_PORT_C: RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOC, ENABLE); break;
+		case BOARD_GPIO_PORT_D: RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOD, ENABLE); break;
+		default:                break;
+	}
+}
 
 /**
   * @brief  PA0 模拟输入；LO-/LO+ 上拉输入（有效电平待实测）。
@@ -36,22 +70,24 @@ static void AD8232_GpioInit(void)
 {
 	GPIO_InitTypeDef GPIO_InitStructure;
 
-	RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB, ENABLE);
+	AD8232_EnablePortClock(BOARD_AD8232_OUT_PORT);
+	AD8232_EnablePortClock(BOARD_AD8232_LO_MINUS_PORT);
+	AD8232_EnablePortClock(BOARD_AD8232_LO_PLUS_PORT);
 
 	/* OUTPUT：模拟输入，交由 ADC1_IN0 采样 */
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AIN;
 	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_2MHz;
 	GPIO_InitStructure.GPIO_Pin = AD8232_OUT_PIN_MASK;
-	GPIO_Init(GPIOA, &GPIO_InitStructure);
+	GPIO_Init(AD8232_PortOf(BOARD_AD8232_OUT_PORT), &GPIO_InitStructure);
 
 	/* LO-/LO+：开漏/推挽模块都能读，先统一上拉输入；
 	   若实物为低有效，改 BOARD_AD8232_LEAD_OFF_ACTIVE_HIGH 即可。 */
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IPU;
 	GPIO_InitStructure.GPIO_Pin = AD8232_LO_MINUS_MASK;
-	GPIO_Init(GPIOA, &GPIO_InitStructure);
+	GPIO_Init(AD8232_PortOf(BOARD_AD8232_LO_MINUS_PORT), &GPIO_InitStructure);
 
 	GPIO_InitStructure.GPIO_Pin = AD8232_LO_PLUS_MASK;
-	GPIO_Init(GPIOB, &GPIO_InitStructure);
+	GPIO_Init(AD8232_PortOf(BOARD_AD8232_LO_PLUS_PORT), &GPIO_InitStructure);
 }
 
 /**
@@ -177,20 +213,12 @@ void AD8232_Stop(void)
 
 /**
   * @brief  ADC 码值转 µV：uv = (code - 中点) × VREF / 4096 / 增益。
-  * @note   中点与增益均来自 board_config.h 的待实测宏。
+  * @note   中点与增益均来自 board_config.h 的待实测宏；实际换算在纯 C 的
+  *         ad8232_scale.c 中完成（常数乘法 + 移位，避免中断内 64 位除法）。
   */
 int32_t AD8232_CodeToUv(uint16_t code)
 {
-	int32_t delta;
-	int64_t numerator;
-	int64_t denominator;
-
-	delta = (int32_t)code - (int32_t)BOARD_AD8232_OUTPUT_MIDPOINT_CODE;
-	numerator = (int64_t)delta * (int64_t)BOARD_AD8232_ADC_VREF_UV;
-	denominator = (int64_t)BOARD_AD8232_ADC_FULL_SCALE_CODES *
-	              (int64_t)BOARD_AD8232_MODULE_GAIN;
-
-	return (int32_t)(numerator / denominator);
+	return ad8232_code_to_uv(code);
 }
 
 /**
@@ -229,8 +257,10 @@ static uint8_t AD8232_ReadLeadOffRaw(void)
 	uint8_t lo_minus;
 	uint8_t lo_plus;
 
-	lo_minus = AD8232_ReadPin(GPIOA, AD8232_LO_MINUS_MASK);
-	lo_plus = AD8232_ReadPin(GPIOB, AD8232_LO_PLUS_MASK);
+	lo_minus = AD8232_ReadPin(AD8232_PortOf(BOARD_AD8232_LO_MINUS_PORT),
+	                          AD8232_LO_MINUS_MASK);
+	lo_plus = AD8232_ReadPin(AD8232_PortOf(BOARD_AD8232_LO_PLUS_PORT),
+	                         AD8232_LO_PLUS_MASK);
 
 #if (BOARD_AD8232_LEAD_OFF_ACTIVE_HIGH != 0u)
 	return ((lo_minus != 0u) || (lo_plus != 0u)) ? 1u : 0u;

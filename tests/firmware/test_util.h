@@ -54,6 +54,8 @@ void test_report_failure(const char *file, int line, const char *expr);
 
 void test_crc16_run(void);
 void test_ecg_pipeline_run(void);
+void test_ecg_waveform_run(void);
+void test_ad8232_scale_run(void);
 void test_ble_link_run(void);
 void test_record_store_run(void);
 void test_hr_detector_run(void);

@@ -19,9 +19,11 @@ static uint32_t s_index[ECG_PIPELINE_CAPACITY];
 static volatile uint16_t s_head;      /* 中断只写 */
 static volatile uint16_t s_tail;      /* 主循环只写 */
 
-static uint32_t s_next_index;
-static uint32_t s_overflow_count;
-static volatile uint8_t s_overflow_flag;
+/* s_next_index / s_overflow_count：中断上下文写、主循环读（全局序号与统计），
+   故加 volatile；32 位对齐访问在 Cortex-M3 上原子，且单写者（中断），无需临界区。 */
+static volatile uint32_t s_next_index;     /* 写：中断；读：主循环 */
+static volatile uint32_t s_overflow_count; /* 写：中断；读：主循环 */
+static volatile uint8_t s_overflow_flag;   /* 写：中断；读/清：主循环 */
 
 static volatile uint8_t s_lead_off_raw;
 static volatile uint8_t s_lead_off;
