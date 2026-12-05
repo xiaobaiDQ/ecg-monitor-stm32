@@ -17,8 +17,8 @@
 | 项 | 选型 / 本机路径 | 说明 |
 |---|---|---|
 | 运行环境 | Python 3.10+（本机 `E:\Env\miniconda3\python.exe`） | 跨平台桌面工具 |
-| BLE 客户端 | `bleak` | 扫描 `HC-08` 前缀设备、订阅 Notify 特征 |
-| 绘图与数据 | `pyqtgraph` 或 `matplotlib`、`numpy`（可选） | 250 SPS 实时波形（10 s 窗）+ CSV 导出 + SD `.ECG` 回放 |
+| 电脑端连接 | `pyserial`（串口） | 连接 `JDY-31`（蓝牙 3.0 SPP）配对后生成的串口，115200 8N1；按串口列表选择设备 |
+| 绘图与数据 | `pyqtgraph`、`numpy`（可选） | 250 SPS 实时波形（10 s 窗）+ CSV 导出 + SD `.ECG` 回放 |
 | 测试 | `pytest` / `unittest` | 协议状态机、CRC-16/MODBUS、SD 块解析与异常流单测 |
 
 ## 3. 架构决策记录（轻量 ADR）
@@ -29,3 +29,4 @@
 | ADR-002 | 2026-11-26 | 已采纳 | INIT | 采用 V2 工程方案 B：500 SPS 本地 512 B 块记录、250 SPS BLE 抽点上传、定点简化 Pan-Tompkins、Python/`bleak` 上位机、裸机前后台、英文缩写 OLED | 500 SPS 全量 BLE 上传、RTOS、中文字库、手机 App |
 | ADR-003 | 2026-11-26 | 已采纳 | T-001 | 固件严格分离“硬件无关纯 C 核心（`services/`）”与“板级/外设层（`bsp/`、`drivers/`）”，保证核心算法与协议可用本机 `mingw64 gcc` 离线单测，同时兼容 Keil MDK (`UV4.exe`) 工程组织 | 算法与 HAL 寄存器强耦合导致无板无法测试 |
 | ADR-004 | 2026-11-26 | 已采纳 | T-001 | 参考 `https://github.com/xiaobaiDQ/Monitoring_Lora.git` 的 STM32F103C8T6 HAL / `SYS/` 驱动组织风格，但引脚与外设配置严格以 `docs/hardware/README.md` 为唯一真相源，不混用旧项目引脚 | 直接套用 `Monitoring_Lora` 的软件 I2C (`PB8/PB9`) 与 USART3 引脚 |
+| ADR-005 | 2026-12-05 | 已采纳 | T-009、T-011 | 无线模块由 `HC-08`（BLE）改为 `JDY-31`（蓝牙 3.0 SPP 串口透传）：电脑端用 `pyserial` 打开配对后生成的串口，取代 `bleak` BLE 扫描与订阅。原因：老板实际购买的是 `JDY-31`，它不是 BLE 设备，`bleak` 无法连接；板子到电脑链路已实测可用（6 秒 80 帧、校验错误 0）。`pc_host/ble_receiver.py` 保留但界面不再使用 | 继续用 `HC-08` + `bleak`；电脑端同时维护 BLE 与串口两套连接 |
