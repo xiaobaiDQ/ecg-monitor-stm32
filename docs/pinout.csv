@@ -1,0 +1,36 @@
+引脚,端口组,功能模块,模块信号,方向,外设复用,连接状态,说明
+PA0,GPIOA,空闲,,不接,,空闲,原 AD8232 OUT 旧引脚，现不使用
+PA1,GPIOA,空闲,,不接,,空闲,原 AD8232 LO- 旧引脚，现不使用
+PA2,GPIOA,蓝牙 HC-08,RXD,TX,USART2_TX,待接,模块接收端；接 PA2 TX 输出
+PA3,GPIOA,蓝牙 HC-08,TXD,RX,USART2_RX,待接,模块发送端；接 PA3 RX 输入
+PA4,GPIOA,心电模块 AD8232,OUTPUT,输入,ADC1_IN4,已接,模拟输入；500 SPS TIM3 触发采样
+PA5,GPIOA,心电模块 AD8232,LO-,输入,GPIO,已接,导联脱落检测；上拉输入
+PA6,GPIOA,心电模块 AD8232,LO+,输入,GPIO,已接,导联脱落检测；上拉输入
+PA7,GPIOA,空闲,,不接,,空闲,未使用
+PA8,GPIOA,空闲,,不接,,空闲,未使用
+PA9,GPIOA,空闲,,不接,,空闲,未使用
+PA10,GPIOA,空闲,,不接,,空闲,未使用
+PA11,GPIOA,空闲,,不接,,空闲,未使用
+PA12,GPIOA,空闲,,不接,,空闲,未使用
+PA13,GPIOA,ST-Link 调试器,SWDIO,双向,SWDIO,已接,不可占用
+PA14,GPIOA,ST-Link 调试器,SWCLK,输入,SWCLK,已接,不可占用
+PA15,GPIOA,空闲,,不接,JTDI,空闲,默认为调试脚，建议不占用
+PB0,GPIOB,空闲,,不接,,空闲,原 AD8232 LO+ 旧引脚，现不使用
+PB1,GPIOB,蓝牙 HC-08,STATE,输入,GPIO,待接,模块连接状态指示；电平含义待确认
+PB2,GPIOB,空闲,,不接,BOOT1,空闲,建议不占用；复用为 BOOT1
+PB3,GPIOB,空闲,,不接,JTDO,空闲,默认为调试脚，建议不占用
+PB4,GPIOB,空闲,,不接,JNTRST,空闲,默认为调试脚，建议不占用
+PB5,GPIOB,按键 KEY1,静音/取消,输入,GPIO,待接,一端接 PB5，另一端接 GND
+PB6,GPIOB,OLED 显示屏,SCL,输出,I2C1_SCL,已接,硬件 I2C1
+PB7,GPIOB,OLED 显示屏,SDA,双向,I2C1_SDA,已接,硬件 I2C1；地址 0x3C
+PB8,GPIOB,按键 KEY2,记录,输入,GPIO,待接,一端接 PB8，另一端接 GND
+PB9,GPIOB,按键 KEY3,切页,输入,GPIO,待接,一端接 PB9，另一端接 GND
+PB10,GPIOB,蜂鸣器,控制脚,输出,GPIO,待接,需经三极管驱动，不可直接驱蜂鸣器
+PB11,GPIOB,空闲,,不接,,空闲,原指示灯引脚，2026-12-05 起改用 PC13
+PB12,GPIOB,microSD 存储卡,CS,输出,SPI2_NSS,待接,SPI2 片选
+PB13,GPIOB,microSD 存储卡,SCK,输出,SPI2_SCK,待接,SPI2 时钟
+PB14,GPIOB,microSD 存储卡,SO/MISO,输入,SPI2_MISO,待接,SPI2 主机输入
+PB15,GPIOB,microSD 存储卡,SI/MOSI,输出,SPI2_MOSI,待接,SPI2 主机输出
+PC13,GPIOC,状态指示灯 LED,,输出,GPIO,已接（板载）,按设备状态改变亮灭节奏；有效电平待实测
+PC14,GPIOC,空闲,,不接,,空闲,未使用
+PC15,GPIOC,空闲,,不接,,空闲,未使用
