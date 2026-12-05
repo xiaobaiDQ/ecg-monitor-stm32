@@ -296,6 +296,56 @@ class WaveformBuffer:
 
 
 # ---------------------------------------------------------------------------
+# Display decimation
+# ---------------------------------------------------------------------------
+
+def decimate_min_max(
+    values: Sequence[float], max_points: int
+) -> tuple[List[int], List[float]]:
+    """Reduce *values* to at most *max_points* samples, keeping every extreme.
+
+    The 10 s buffer holds 2500 samples but the plot is only about a thousand
+    pixels wide.  Each bucket keeps its minimum and maximum in time order, so
+    peaks and troughs are never lost; the first and last samples are always
+    kept so the trace still reaches both edges of the window.
+    """
+
+    if max_points < 2:
+        raise ValueError("max_points must be at least 2")
+    count = len(values)
+    if count <= max_points:
+        return list(range(count)), list(values)
+
+    # Reserve room for the two edge samples so the result still satisfies the
+    # ``max_points`` contract.
+    buckets = max(1, (max_points - 2) // 2)
+    size = -(-count // buckets)  # ceil(count / buckets)
+    indices: List[int] = []
+    reduced: List[float] = []
+    for start in range(0, count, size):
+        chunk = values[start:start + size]
+        if not chunk:
+            continue
+        low = high = 0
+        for offset in range(1, len(chunk)):
+            if chunk[offset] < chunk[low]:
+                low = offset
+            if chunk[offset] > chunk[high]:
+                high = offset
+        for offset in (low, high) if low <= high else (high, low):
+            indices.append(start + offset)
+            reduced.append(chunk[offset])
+
+    if indices[0] != 0:
+        indices.insert(0, 0)
+        reduced.insert(0, values[0])
+    if indices[-1] != count - 1:
+        indices.append(count - 1)
+        reduced.append(values[count - 1])
+    return indices[:max_points], reduced[:max_points]
+
+
+# ---------------------------------------------------------------------------
 # Heart-rate formatting
 # ---------------------------------------------------------------------------
 
@@ -437,6 +487,7 @@ __all__ = [
     "build_port_choices",
     "describe_connection",
     "describe_port",
+    "decimate_min_max",
     "export_frames_csv",
     "hr_display",
     "list_serial_ports",

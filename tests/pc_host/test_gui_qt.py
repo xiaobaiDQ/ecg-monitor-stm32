@@ -6,6 +6,7 @@ The GUI itself offers the serial data source only; the synthetic stream lives
 in ``pc_host.mock`` and the ``python -m pc_host mock`` subcommand.
 """
 
+import math
 import os
 import tempfile
 import time
@@ -38,6 +39,23 @@ def _decoded_wave_frame(seq=0, start_index=0):
         )
     )
     return frames[0]
+
+
+def _feed_samples(window, samples, start_index=0):
+    parser = FrameStreamParser()
+    for offset in range(0, len(samples), 20):
+        chunk = samples[offset:offset + 20]
+        for frame in parser.feed(
+            build_frame(
+                frame_type=VER_TYPE_WAVE,
+                seq=(offset // 20) % 256,
+                start_index=start_index + offset,
+                hr_x10=720,
+                flags=0x02,
+                samples=chunk,
+            )
+        ):
+            window._consume_frames([frame])
 
 
 @unittest.skipUnless(HAS_QT, "PySide6/pyqtgraph 未安装，跳过界面测试")
@@ -96,6 +114,54 @@ class GuiSmokeTests(unittest.TestCase):
     def test_port_dropdown_wide_enough_for_a_full_port_description(self):
         window = self._make_window()
         self.assertGreaterEqual(window._port_combo.minimumWidth(), 400)
+
+    def test_large_fast_signal_draws_fewer_points_without_losing_extremes(self):
+        window = self._make_window()
+        samples = [1500 if (i % 5) < 2.5 else -1500 for i in range(2500)]
+        _feed_samples(window, samples)
+        window._refresh_plot()
+
+        budget = max(400, 2 * int(window._plot.width()))
+        self.assertLessEqual(len(window._curve.xData), budget)
+        self.assertEqual(len(window._curve.xData), len(window._glow_curve.xData))
+        self.assertEqual(min(window._curve.yData), min(window._buffer.values))
+        self.assertEqual(max(window._curve.yData), max(window._buffer.values))
+        self.assertTrue(window._fast_render)
+        self.assertFalse(window._glow_curve.isVisible())
+
+    def test_smooth_signal_keeps_the_normal_antialiased_glow(self):
+        window = self._make_window()
+        samples = [
+            int(round(1000 * math.sin(2.0 * math.pi * i / 250.0)))
+            for i in range(2500)
+        ]
+        _feed_samples(window, samples)
+        window._refresh_plot()
+
+        self.assertFalse(window._fast_render)
+        self.assertTrue(window._glow_curve.isVisible())
+
+    def test_fast_render_returns_to_normal_after_a_reset(self):
+        window = self._make_window()
+        _feed_samples(
+            window,
+            [1500 if (i % 5) < 2.5 else -1500 for i in range(2500)],
+        )
+        window._refresh_plot()
+        self.assertTrue(window._fast_render)
+
+        window._reset_session()
+        _feed_samples(
+            window,
+            [int(round(1000 * math.sin(2.0 * math.pi * i / 250.0)))
+             for i in range(2500)],
+        )
+        window._refresh_plot()
+
+        self.assertFalse(window._fast_render)
+        self.assertTrue(window._glow_curve.isVisible())
+        self.assertTrue(window._curve.opts["antialias"])
+        self.assertTrue(window._glow_curve.opts["antialias"])
 
     def test_window_can_save_its_own_screenshot(self):
         window = self._make_window()
