@@ -7,7 +7,7 @@
  *
  * 采样由 AD8232 驱动的 TIM3 500 Hz 触发 ADC1，ADC EOC 中断内直接入
  * ecg_pipeline；主循环只做消费：
- *   环形缓冲排空 → 心率检测 → BLE 组帧发送 → OLED 刷新（界面每 3 s 自动轮换）
+ *   环形缓冲排空 → 心率检测 → BLE 组帧发送 → OLED 刷新（界面由 KEY3 切换）
  *   → 告警评估 → 按键扫描 → SD 记录。
  *
  * 已知限制（写入 tasks/T-004.md 验证记录）：
@@ -47,7 +47,7 @@
 /* 未挂载 FatFs 前的原始记录起点：跳过引导扇区与 FAT 区，仅用于 bring-up */
 #define SD_RAW_START_BLOCK      2048u
 
-/* 显示界面：暂无按键模块，按固定顺序每 BOARD_UI_PAGE_ROTATE_MS 自动轮换。
+/* 显示界面：由 KEY3 切换（老板 2026-12-05 确认按键模块已接）。
  * 顺序：运行状态页 → 波形页 → 开机自检页 → 循环。 */
 #define UI_PAGE_STATUS          0u
 #define UI_PAGE_WAVE            1u
@@ -78,7 +78,6 @@ static uint8_t  s_afe_fault;
 /* 界面轮换状态 */
 static uint8_t  s_ui_page = UI_PAGE_STATUS;
 static uint8_t  s_ui_page_dirty;
-static uint32_t s_ui_page_since_ms;
 
 static bool SD_RawWrite(void *ctx, const uint8_t *data, uint32_t len);
 static void SD_RawFlush(void);
@@ -396,10 +395,8 @@ static void App_HandleKey(uint8_t key, uint32_t now_ms)
 	}
 	else if (key == 3u)
 	{
-		/* KEY3（预留键）：立即切换界面并重置自动轮换计时。
-		   将来接上按键模块后沿用此入口。 */
+		/* KEY3：切到下一页（运行状态 → 波形 → 自检 → 循环）。 */
 		s_ui_page = (uint8_t)((s_ui_page + 1u) % UI_PAGE_COUNT);
-		s_ui_page_since_ms = now_ms;
 		s_ui_page_dirty = 1u;
 	}
 	else
@@ -470,8 +467,7 @@ int main(void)
 	s_sd_next_block = SD_RAW_START_BLOCK;
 	s_sd_write_error = 0u;
 
-	/* 界面轮换从主循环计时；开机页就是状态页框架，无需再次整屏重画 */
-	s_ui_page_since_ms = now_ms;
+	/* 开机页就是状态页框架，无需再次整屏重画 */
 	s_ui_page_dirty = 0u;
 
 	while (1)
@@ -552,7 +548,7 @@ int main(void)
 			(void)alarm_update(hr_x10, hr_valid, ecg_pipeline_lead_off(), now_ms);
 		}
 
-		/* 7) OLED 刷新：每 100 ms 增量刷新；每 3 s 自动轮换界面 */
+		/* 7) OLED 刷新：每 100 ms 增量刷新；界面由 KEY3 切换 */
 		if ((now_ms - last_display_ms) >= DISPLAY_PERIOD_MS)
 		{
 			const char *alm;
@@ -560,15 +556,7 @@ int main(void)
 
 			last_display_ms = now_ms;
 
-			/* 无按键模块时按固定顺序轮换；有按键时 KEY3 立即切换并重置计时 */
-			if ((now_ms - s_ui_page_since_ms) >= BOARD_UI_PAGE_ROTATE_MS)
-			{
-				s_ui_page = (uint8_t)((s_ui_page + 1u) % UI_PAGE_COUNT);
-				s_ui_page_since_ms = now_ms;
-				s_ui_page_dirty = 1u;
-			}
-
-			/* 整屏框架在同一刷新周期内补齐 */
+			/* 整屏框架在同一刷新周期内补齐（界面只由 KEY3 切换，不再自动轮换） */
 			if (s_ui_page_dirty != 0u)
 			{
 				Display_ShowPageFrame(s_ui_page);
