@@ -72,7 +72,8 @@ void LED_Init(void)
 	RCC_APB2PeriphClockCmd(LED_Clock(), ENABLE);
 
 	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_PP;
-	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
+	/* RM0008：PC13/PC14/PC15 输出速率不得超过 2 MHz（负载 ≤30 pF），故用 2 MHz 档。 */
+	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_2MHz;
 	GPIO_InitStructure.GPIO_Pin = LED_PIN;
 	GPIO_Init(LED_Port(), &GPIO_InitStructure);
 

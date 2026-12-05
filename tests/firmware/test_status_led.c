@@ -93,6 +93,54 @@ static void test_recording(void)
     TEST_ASSERT(status_led_on(&in, 1100u));
 }
 
+static void test_wrap_afe_fault(void)
+{
+    /* 回绕：0xFFFFFFFF 附近取模后仍落在 100 ms 周期的正确相位上。 */
+    status_led_inputs_t in = make_inputs(true, false, false, false, false);
+
+    TEST_ASSERT(status_led_on(&in, 0xFFFFFFD1u));   /* 2^32-47 → 49 ms，亮 */
+    TEST_ASSERT(!status_led_on(&in, 0xFFFFFFD2u));  /* 2^32-46 → 50 ms，灭 */
+    TEST_ASSERT(!status_led_on(&in, 0xFFFFFFFFu));  /* 95 ms，灭 */
+    TEST_ASSERT(status_led_on(&in, 0u));            /* 回绕后相位归零，亮 */
+    TEST_ASSERT(!status_led_on(&in, 50u));
+}
+
+static void test_wrap_alarm(void)
+{
+    /* 回绕后快闪节奏不跳拍：200 ms 周期，亮 100 ms、灭 100 ms。 */
+    status_led_inputs_t in = make_inputs(false, true, false, false, false);
+
+    TEST_ASSERT(status_led_on(&in, 0xFFFFFFA0u));   /* 2^32-96 → 0 ms，亮 */
+    TEST_ASSERT(!status_led_on(&in, 0xFFFFFF9Fu));  /* 2^32-97 → 199 ms，灭 */
+    TEST_ASSERT(status_led_on(&in, 0xFFFFFFFFu));   /* 95 ms，亮 */
+    TEST_ASSERT(status_led_on(&in, 0u));            /* 回绕后相位归零，亮 */
+    TEST_ASSERT(!status_led_on(&in, 100u));
+}
+
+static void test_wrap_record_error(void)
+{
+    /* 回绕后慢闪节奏不跳拍：1000 ms 周期，亮 500 ms、灭 500 ms。 */
+    status_led_inputs_t in = make_inputs(false, false, true, false, false);
+
+    TEST_ASSERT(status_led_on(&in, 0xFFFFFED8u));   /* 2^32-296 → 0 ms，亮 */
+    TEST_ASSERT(!status_led_on(&in, 0xFFFFFED7u));  /* 2^32-297 → 999 ms，灭 */
+    TEST_ASSERT(status_led_on(&in, 0xFFFFFFFFu));   /* 295 ms，亮 */
+    TEST_ASSERT(status_led_on(&in, 0u));            /* 回绕后相位归零，亮 */
+    TEST_ASSERT(!status_led_on(&in, 500u));
+}
+
+static void test_wrap_lead_off(void)
+{
+    /* 回绕后“每秒亮 100 ms”的脉冲位置不变。 */
+    status_led_inputs_t in = make_inputs(false, false, false, true, false);
+
+    TEST_ASSERT(!status_led_on(&in, 0xFFFFFED7u));  /* 999 ms，灭 */
+    TEST_ASSERT(status_led_on(&in, 0xFFFFFED8u));   /* 2^32-296 → 0 ms，亮 */
+    TEST_ASSERT(!status_led_on(&in, 0xFFFFFFFFu));  /* 295 ms，灭 */
+    TEST_ASSERT(status_led_on(&in, 0u));            /* 回绕后相位归零，亮 */
+    TEST_ASSERT(!status_led_on(&in, 100u));
+}
+
 static void test_priority(void)
 {
     status_led_inputs_t in;
@@ -129,5 +177,9 @@ void test_status_led_run(void)
     test_record_error();
     test_lead_off();
     test_recording();
+    test_wrap_afe_fault();
+    test_wrap_alarm();
+    test_wrap_record_error();
+    test_wrap_lead_off();
     test_priority();
 }
