@@ -156,7 +156,7 @@ class SerialWorker(QThread):
                 parser.poll_link_timeout(now)
 
             if parser.take_link_loss():
-                self.failed.emit("disconnected", "超过 2 秒未收到串口数据")
+                self.failed.emit("disconnected", "超过 2 秒未收到有效数据")
                 return
 
             # ``poll_link_timeout()`` only arms itself after the first valid
@@ -169,7 +169,7 @@ class SerialWorker(QThread):
             ):
                 self.failed.emit(
                     "disconnected",
-                    "串口已打开，但超过 2 秒没有收到任何数据",
+                    "串口已打开，但超过 2 秒没有收到有效数据",
                 )
                 return
 

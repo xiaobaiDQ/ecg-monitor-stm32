@@ -206,7 +206,7 @@ class ConnectionView:
 
 _STATE_VIEWS = {
     STATE_MOCK: ConnectionView(
-        "模拟数据", "当前使用内置模拟心电流，无需连接设备。", "#39d98a"
+        "内置数据", "当前使用内置心电流，无需连接设备。", "#39d98a"
     ),
     STATE_SERIAL_IDLE: ConnectionView(
         "未连接", "请选择串口设备，然后点击“连接”。", "#93a6b9"
@@ -224,11 +224,13 @@ _STATE_VIEWS = {
     ),
     STATE_DISCONNECTED: ConnectionView(
         "连接断开",
-        "超过 2 秒没有收到串口数据，串口已自动关闭。可重新点击“连接”重连。",
+        "超过 2 秒没有收到有效数据，串口已自动关闭。可重新点击“连接”重连。",
         "#ff7a6b",
     ),
     STATE_FILE: ConnectionView(
-        "文件回放", "正在显示 .ECG 文件内容，点击“模拟数据”恢复实时波形。", "#4ea1ff"
+        "文件回放",
+        "正在显示 .ECG 文件内容，点击“串口设备”或“连接”返回实时波形。",
+        "#4ea1ff",
     ),
 }
 

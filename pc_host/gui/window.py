@@ -379,8 +379,10 @@ class MainWindow(QMainWindow):
         self._port_combo = QComboBox()
         self._port_combo.setEditable(True)
         self._port_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self._port_combo.setMinimumWidth(300)
-        self._port_combo.setMaximumWidth(460)
+        # Wide enough for "COM5 · 蓝牙链接上的标准串行 (COM5)" without the
+        # editable line edit scrolling the first character out of view.
+        self._port_combo.setMinimumWidth(400)
+        self._port_combo.setMaximumWidth(620)
         self._port_combo.setToolTip(
             "选择已配对的 JDY-31 串口，或直接输入串口名（例如 COM7）"
         )

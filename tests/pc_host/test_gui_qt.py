@@ -80,6 +80,23 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(app_title)
         self.assertNotIn("演示", app_title.text())
 
+    def test_no_mock_data_wording_is_visible_anywhere(self):
+        window = self._make_window()
+        texts = [window.windowTitle()]
+        texts.extend(
+            label.text()
+            for label in window.findChildren(QLabel)
+            if label.text()
+        )
+        texts.append(window._conn_hint.text())
+        joined = "\n".join(texts)
+        self.assertNotIn("模拟数据", joined)
+        self.assertNotIn("模拟数据", window._plot_hint.toPlainText())
+
+    def test_port_dropdown_wide_enough_for_a_full_port_description(self):
+        window = self._make_window()
+        self.assertGreaterEqual(window._port_combo.minimumWidth(), 400)
+
     def test_window_can_save_its_own_screenshot(self):
         window = self._make_window()
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,7 +207,7 @@ class GuiSmokeTests(unittest.TestCase):
             QTest.qWait(100)
 
         self.assertEqual(window._state_badge.text(), "连接断开")
-        self.assertIn("没有收到任何数据", window._detail_label.text() or
+        self.assertIn("没有收到有效数据", window._detail_label.text() or
                       window._conn_hint.text())
         self.assertTrue(port.closed)
 

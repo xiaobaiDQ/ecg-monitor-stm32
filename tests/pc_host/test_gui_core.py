@@ -101,7 +101,7 @@ class ConnectionTextTests(unittest.TestCase):
         self.assertEqual(
             labels,
             [
-                "模拟数据",
+                "内置数据",
                 "未连接",
                 "正在连接",
                 "已连接",
@@ -114,6 +114,12 @@ class ConnectionTextTests(unittest.TestCase):
             view = describe_connection(state)
             self.assertTrue(view.hint)
             self.assertTrue(view.color.startswith("#"))
+
+    def test_file_playback_hint_points_at_serial_entry_points(self):
+        view = describe_connection(STATE_FILE)
+        self.assertNotIn("模拟数据", view.hint)
+        self.assertIn("串口设备", view.hint)
+        self.assertIn("连接", view.hint)
 
     def test_unknown_state_is_rejected(self):
         with self.assertRaises(ValueError):
