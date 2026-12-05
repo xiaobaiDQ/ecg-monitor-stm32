@@ -11,6 +11,7 @@ node_modules/
 venv/
 .venv-t009/
 .venv-t011/
+.venv-t012/
 __pycache__/
 
 # 构建产物与缓存

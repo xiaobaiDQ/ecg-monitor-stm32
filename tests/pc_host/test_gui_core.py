@@ -23,6 +23,7 @@ from pc_host.gui.core import (
     WaveformBuffer,
     build_file_trace,
     build_port_choices,
+    decimate_min_max,
     describe_connection,
     describe_port,
     export_frames_csv,
@@ -57,6 +58,38 @@ class WaveformBufferTests(unittest.TestCase):
         buffer.clear()
         self.assertEqual(buffer.sample_count, 0)
         self.assertEqual(list(buffer.values), [])
+
+
+class DecimationTests(unittest.TestCase):
+    def test_short_input_is_returned_unchanged(self):
+        values = [0.0, 1.0, -2.0, 3.0]
+        indices, reduced = decimate_min_max(values, 10)
+        self.assertEqual(indices, [0, 1, 2, 3])
+        self.assertEqual(reduced, values)
+
+    def test_caps_points_and_keeps_peaks_troughs_and_edges(self):
+        values = [1500.0 if (i % 5) < 2.5 else -1500.0 for i in range(2500)]
+        indices, reduced = decimate_min_max(values, 1000)
+
+        self.assertLessEqual(len(reduced), 1000)
+        self.assertEqual(len(indices), len(reduced))
+        self.assertEqual(indices[0], 0)
+        self.assertEqual(indices[-1], len(values) - 1)
+        self.assertEqual(indices, sorted(indices))
+        self.assertEqual(min(reduced), min(values))
+        self.assertEqual(max(reduced), max(values))
+
+    def test_keeps_an_isolated_spike(self):
+        values = [0.0] * 2000
+        values[777] = 9.0
+        values[1234] = -7.0
+        _, reduced = decimate_min_max(values, 400)
+        self.assertIn(9.0, reduced)
+        self.assertIn(-7.0, reduced)
+
+    def test_rejects_limits_below_two(self):
+        with self.assertRaises(ValueError):
+            decimate_min_max([1.0, 2.0], 1)
 
 
 class SessionSummaryTests(unittest.TestCase):

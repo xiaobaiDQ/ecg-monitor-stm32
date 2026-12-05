@@ -46,6 +46,7 @@ from .core import (
     SessionSummary,
     WaveformBuffer,
     build_file_trace,
+    decimate_min_max,
     describe_connection,
     export_frames_csv,
     hr_display,
@@ -147,6 +148,7 @@ class MainWindow(QMainWindow):
         self._static_view = False
         self._serial_got_data = False
         self._serial_frames_since_fit = 0
+        self._fast_render = False
         self._active_port: Optional[str] = None
         self._active_baudrate = self._baudrate
 
@@ -659,8 +661,9 @@ class MainWindow(QMainWindow):
         self._hr_x10 = None
         self._static_view = False
         self._detail_label.setText("")
-        self._curve.setData([], [])
-        self._glow_curve.setData([], [])
+        self._curve.setData([], [], antialias=True)
+        self._glow_curve.setData([], [], antialias=True)
+        self._set_fast_render(False)
         self._update_hr()
         self._update_stats()
 
@@ -820,12 +823,46 @@ class MainWindow(QMainWindow):
         if not values:
             self._curve.setData([], [])
             self._glow_curve.setData([], [])
+            self._set_fast_render(False)
             return
         count = len(values)
-        x = np.arange(-count + 1, 1, dtype=float) / self._buffer.sample_rate
-        y = np.asarray(values, dtype=float)
-        self._curve.setData(x, y)
-        self._glow_curve.setData(x, y)
+        # One minimum and one maximum per screen pixel is enough detail; both
+        # edges are kept so the scrolling trace still reaches x = 0.
+        max_points = max(400, 2 * int(self._plot.width()))
+        indices, reduced = decimate_min_max(values, max_points)
+        x = (np.asarray(indices, dtype=float) - (count - 1)) / self._buffer.sample_rate
+        y = np.asarray(reduced, dtype=float)
+
+        # A dense, steep trace (large amplitude swinging fast) makes Qt's
+        # anti-aliased path stroking pathologically slow.  Such a trace fills
+        # the window as a solid band anyway, so switch it to plain segmented
+        # lines; smooth ECG keeps the original anti-aliased glow.
+        fast = self._should_render_fast(y)
+        self._set_fast_render(fast)
+        for item in (self._curve, self._glow_curve):
+            item.setData(x, y, antialias=not fast)
+
+    def _should_render_fast(self, values) -> bool:
+        if len(values) < 8:
+            return False
+        span = float(np.max(values) - np.min(values))
+        if span <= 1e-9:
+            return False
+        changes = np.abs(np.diff(values))
+        fraction = float(np.count_nonzero(changes > 0.1 * span)) / changes.size
+        # Hysteresis: enter fast mode on very steep traces, leave it only when
+        # the trace is clearly smooth again.
+        threshold = 0.15 if self._fast_render else 0.30
+        return fraction > threshold
+
+    def _set_fast_render(self, fast: bool) -> None:
+        if fast == self._fast_render:
+            return
+        self._fast_render = fast
+        mode = "on" if fast else "auto"
+        for item in (self._curve, self._glow_curve):
+            item.curve.setSegmentedLineMode(mode)
+        self._glow_curve.setVisible(not fast)
 
     # ------------------------------------------------------------------
     # Actions
