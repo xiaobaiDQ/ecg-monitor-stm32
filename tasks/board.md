@@ -19,7 +19,7 @@
 | T-008 | 界面改由按键切换，停用自动轮换 | embedded | 黄 | L2 | T-007 | [tasks/T-008.md](./T-008.md) | review（代码由 GM 代写，待老包独立审查） |
 | T-009 | 上位机图形界面 Demo（模拟数据实时波形样稿） | frontend | 黄 | L2 | T-002 | [tasks/T-009.md](./T-009.md) | todo |
 | T-010 | PC13 状态指示灯状态机 | embedded | 黄 | L2 | T-007 | [tasks/T-010.md](./T-010.md) | review（QA PASS，待老板确认合并） |
-| T-011 | 上位机改用串口连接 JDY-31，并增加设备列表 | frontend | 黄 | L2 | T-009 | [tasks/T-011.md](./T-011.md) | review（第二轮审查中） |
+| T-011 | 上位机改用串口连接 JDY-31，并增加设备列表 | frontend | 黄 | L2 | T-009 | [tasks/T-011.md](./T-011.md) | review（第二轮 QA PASS，收尾小改动中） |
 | T-012 | 上位机在信号幅度大时显示卡顿（缺陷） | frontend | 黄 | L2 | T-011 | [tasks/T-012.md](./T-012.md) | todo |
 | T-013 | 上位机心率告警提示 | frontend | 黄 | L2 | T-012 | [tasks/T-013.md](./T-013.md) | todo |
 | T-014 | 固件加入 50 Hz 陷波滤波 | embedded | 黄 | L2 | T-007 | [tasks/T-014.md](./T-014.md) | todo |
