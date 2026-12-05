@@ -2,7 +2,8 @@
 
 python/bleak 上位机的协议帧重组、SD `.ECG` 解析与离线联调骨架，严格对齐
 《便携式心电监测装置-工程实施方案-v2》第 7 节。核心协议与 SD 解析只依赖
-Python 3.10+ 标准库；只有真实 BLE 连接需要 `bleak`。
+Python 3.10+ 标准库；图形界面需要 `PySide6` + `pyqtgraph`，真实 BLE 连接需要
+`bleak`。
 
 ## 目录结构
 
@@ -12,7 +13,10 @@ Python 3.10+ 标准库；只有真实 BLE 连接需要 `bleak`。
 | `sd_parser.py` | 64 B `ECG1` 文件头 + 512 B `EB01` 数据块解析、尾块/坏块容错、CSV 导出、合成 `.ECG` 工具 |
 | `ble_receiver.py` | 基于 `bleak` 的异步扫描 + Notify 订阅骨架（`bleak` 延迟导入） |
 | `mock.py` | 确定性合成心电流，供离线 `--mock` 与测试使用 |
-| `cli.py` / `__main__.py` | `sd2csv` / `inspect` / `mock` / `ble` 命令行入口 |
+| `gui/core.py` | 与 Qt 无关的界面逻辑：10 秒波形缓冲、统计汇总、状态文案、`.ECG` 回放数据 |
+| `gui/window.py` | PySide6 + pyqtgraph 桌面窗口（波形、心率、连接状态、传输统计） |
+| `gui/ble_worker.py` | 把 `EcgBleReceiver` 放进后台线程，向界面发送帧、统计与断链事件 |
+| `cli.py` / `__main__.py` | `sd2csv` / `inspect` / `mock` / `ble` / `gui` 命令行入口 |
 
 ## 协议对齐（V2 第 7.1～7.3 节）
 
@@ -51,6 +55,64 @@ channel_cfg=0x0001、gain=6）；随后是连续 512 B 数据块 magic `EB01`
 - 损坏块（magic/CRC 错）与掉电截断尾块会计入 `bad_blocks` 并跳过，不影响其前的
   好块。
 
+## 图形界面 Demo（`python -m pc_host gui`）
+
+窗口默认显示内置模拟心电波形，用于确认上位机方向；真实蓝牙是可选数据源。
+
+### 安装（依赖只装在仓库内虚拟环境）
+
+在仓库根目录执行（PowerShell）：
+
+```powershell
+# 1. 在 Worktree 内创建虚拟环境（已被 .gitignore 的 .venv-t009/ 忽略）
+E:\Env\miniconda3\python.exe -m venv .venv-t009
+
+# 2. 安装图形界面与 BLE 依赖
+.\.venv-t009\Scripts\python.exe -m pip install -r pc_host\requirements.txt
+
+# 3. 启动
+.\.venv-t009\Scripts\python.exe -m pc_host gui
+```
+
+也可以先激活再运行：
+
+```powershell
+.\.venv-t009\Scripts\Activate.ps1
+python -m pc_host gui
+```
+
+> 不会向 `E:\Env\miniconda3` 等全局 Python 安装任何包；虚拟环境目录
+> `.venv-t009/` 已被 `.gitignore` 忽略，提交中不含安装文件。
+
+### 界面内容
+
+- **波形主体**：250 SPS、最近 10 秒滚动窗，网格与 mV 刻度，绿色心电轨迹。
+- **心率**：大字 BPM，并显示“心率有效 / 心率无效 / 等待数据”。
+- **连接状态**：模拟数据 / 正在连接 / 已连接 / 未找到设备 / 连接断开 / 文件回放。
+- **传输统计**：已收帧数、校验失败帧、丢帧数、有效样本。
+- **操作**：切换模拟数据或真实蓝牙、导出本次数据为 CSV、打开 SD 卡 `.ECG`
+  文件回放、保存窗口截图（窗口自带的 `QWidget.grab()`，无需手动截屏）。
+
+### 常用启动参数
+
+```powershell
+# 默认：模拟数据
+python -m pc_host gui
+
+# 真实蓝牙：扫描 HC-08 前缀；找不到设备或断开都会在界面明确提示，程序不崩
+python -m pc_host gui --source ble --name-prefix HC-08 --scan-timeout 10
+
+# 启动时直接回放 .ECG 文件
+python -m pc_host gui --open-ecg ECG0001.ECG
+
+# 自动截图并退出（用于留档；截图由窗口自己保存）
+python -m pc_host gui --screenshot docs\screenshots\T-009-main.png `
+  --screenshot-delay 3 --exit-after 5
+```
+
+截图示例见 `docs/screenshots/T-009-main.png`、`T-009-ble-not-found.png`、
+`T-009-file-playback.png`。
+
 ## 命令行用法
 
 在仓库根目录执行（本机 Python：`E:\Env\miniconda3\python.exe`）：
@@ -71,6 +133,9 @@ python -m pc_host ble --name-prefix HC-08 --duration 30 --out-csv live.csv
 
 # 没有硬件时用同一入口跑离线流
 python -m pc_host ble --mock --seconds 5
+
+# 图形界面（需先按上一节安装虚拟环境）
+python -m pc_host gui
 ```
 
 ## 测试
@@ -81,7 +146,8 @@ E:\Env\miniconda3\python.exe -m unittest discover -s tests/pc_host -v
 
 测试仅依赖标准库，覆盖：官方标准帧精确比对、1～20 字节任意分片与粘包/前置垃圾/伪
 `AA 55` 重同步、CRC/类型/count 异常拒绝、2 s 断链、`seq` 回绕与丢帧丢样本统计、
-SD 多满块 + 尾块 + 坏块/截断容错、CSV 列与 `mv` 换算。
+SD 多满块 + 尾块 + 坏块/截断容错、CSV 列与 `mv` 换算。界面相关用例在缺少
+PySide6/pyqtgraph 时自动跳过，因此在没有 Qt 的全局 Python 下也能全绿。
 
 ## 待实物确认项（不写死）
 

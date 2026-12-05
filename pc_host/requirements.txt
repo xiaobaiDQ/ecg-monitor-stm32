@@ -1,3 +1,9 @@
-# 运行期可选依赖：只有真实 BLE 连接（`python -m pc_host ble`）需要。
-# 协议解析、SD 解析、离线 mock 与单元测试仅依赖 Python 3.10+ 标准库。
+# 运行期依赖：
+# - 协议解析、SD 解析、离线 mock 与单元测试仅依赖 Python 3.10+ 标准库。
+# - 真实 BLE 连接（`python -m pc_host ble` / gui 的“真实蓝牙”）需要 bleak。
+# - 图形界面（`python -m pc_host gui`）需要 PySide6 + pyqtgraph，numpy 由
+#   pyqtgraph 用于实时波形绘制。
 bleak>=0.22
+numpy>=1.26
+PySide6>=6.8
+pyqtgraph>=0.13.7

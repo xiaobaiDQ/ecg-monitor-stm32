@@ -9,6 +9,7 @@ node_modules/
 .pnp.js
 .venv/
 venv/
+.venv-t009/
 __pycache__/
 
 # 构建产物与缓存
