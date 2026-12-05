@@ -37,6 +37,7 @@
 #include "ble_link.h"
 #include "alarm.h"
 #include "record_store.h"
+#include "status_led.h"
 
 #define MAIN_LOOP_TICK_MS       1u
 #define KEY_SCAN_PERIOD_MS      10u
@@ -619,13 +620,21 @@ int main(void)
 		if ((now_ms - last_key_ms) >= KEY_SCAN_PERIOD_MS)
 		{
 			uint8_t key;
+			status_led_inputs_t led_in;
 
 			last_key_ms = now_ms;
 			key = Key_Scan();
 			App_HandleKey(key, now_ms);
 
 			Buzzer_Set((alarm_buzzer_on(now_ms) != false) ? 1u : 0u);
-			if (alarm_led_on(now_ms))
+
+			led_in.afe_fault = (s_afe_fault != 0u);
+			led_in.alarm_active = (alarm_state() != ALARM_NORMAL);
+			led_in.record_error = (s_sd_write_error != 0u);
+			led_in.lead_off = ecg_pipeline_lead_off();
+			led_in.recording = record_store_active();
+
+			if (status_led_on(&led_in, now_ms))
 			{
 				LED_ON();
 			}

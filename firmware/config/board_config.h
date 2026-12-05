@@ -112,11 +112,13 @@ typedef enum {
 #define BOARD_KEY3_PORT                 BOARD_GPIO_PORT_B
 #define BOARD_KEY3_PIN                  9u
 
-/* 蜂鸣器（NPN 驱动，PB10）与指示灯（高有效，PB11）[拟定] */
+/* 蜂鸣器（NPN 驱动，PB10）与指示灯（PC13）[拟定] */
 #define BOARD_BUZZER_PORT               BOARD_GPIO_PORT_B
 #define BOARD_BUZZER_PIN                10u
-#define BOARD_LED_PORT                  BOARD_GPIO_PORT_B
-#define BOARD_LED_PIN                   11u
+#define BOARD_LED_PORT                  BOARD_GPIO_PORT_C
+#define BOARD_LED_PIN                   13u
+/* TODO(HW): PC13 指示灯有效电平尚未上电实测；先按“低电平点亮”占位。 */
+#define BOARD_LED_ACTIVE_LOW            1u
 
 /* ------------------------------------------------------------------------- */
 /* 编译期开关：默认全开；裁剪时必须在任务卡记录体积与功能影响                 */

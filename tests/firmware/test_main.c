@@ -25,6 +25,7 @@ int main(void)
     test_record_store_run();
     test_hr_detector_run();
     test_alarm_run();
+    test_status_led_run();
 
     printf("assertions: %d, failures: %d\n", g_assert_count, g_fail_count);
     if (g_fail_count == 0) {
