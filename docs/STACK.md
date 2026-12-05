@@ -18,6 +18,7 @@
 |---|---|---|
 | 运行环境 | Python 3.10+（本机 `E:\Env\miniconda3\python.exe`） | 跨平台桌面工具 |
 | 电脑端连接 | `pyserial`（串口） | 连接 `JDY-31`（蓝牙 3.0 SPP）配对后生成的串口，115200 8N1；按串口列表选择设备 |
+| 界面框架 | `PySide6`（Qt 6） | 桌面窗口；T-009 实测采用，界面相关单测在未安装 Qt 的环境下自动跳过 |
 | 绘图与数据 | `pyqtgraph`、`numpy`（可选） | 250 SPS 实时波形（10 s 窗）+ CSV 导出 + SD `.ECG` 回放 |
 | 测试 | `pytest` / `unittest` | 协议状态机、CRC-16/MODBUS、SD 块解析与异常流单测 |
 
