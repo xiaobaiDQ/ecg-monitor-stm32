@@ -18,6 +18,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -32,7 +33,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..protocol import HR_INVALID, EcgFrame
+from ..protocol import HR_INVALID, EcgFrame, FrameFlags
+from .alarm import (
+    ALARM_KIND_HIGH,
+    ALARM_KIND_INVALID,
+    ALARM_KIND_LOW,
+    ALARM_KIND_NONE,
+    AlarmStatus,
+    AlarmTracker,
+)
 from .core import (
     BAUDRATE_CHOICES,
     SERIAL_BAUDRATE,
@@ -112,6 +121,21 @@ def _badge_style(color: str) -> str:
     )
 
 
+def _alarm_banner_style(color: str) -> str:
+    return (
+        "QLabel { color: %s; border: 1px solid %s; border-radius: 8px; "
+        "padding: 8px 14px; font-size: 15px; font-weight: 700; "
+        "background-color: rgba(255,255,255,0.06); }" % (color, color)
+    )
+
+
+#: Accent colours used by the heart-rate card and the alarm banner.
+_ALARM_COLOR = "#ff6b5e"
+_INVALID_COLOR = "#f5b94a"
+_NORMAL_COLOR = "#4dffae"
+_MUTED_COLOR = "#6f8499"
+
+
 class MainWindow(QMainWindow):
     """One desktop window: rolling waveform plus HR / link / transfer stats."""
 
@@ -128,6 +152,7 @@ class MainWindow(QMainWindow):
         baudrate: int = SERIAL_BAUDRATE,
         initial_file: Optional[str] = None,
         serial_factory=None,
+        beep=None,
     ) -> None:
         super().__init__()
         self._initial_file = initial_file
@@ -137,6 +162,8 @@ class MainWindow(QMainWindow):
         except ValueError:
             self._baudrate = SERIAL_BAUDRATE
         self._serial_factory = serial_factory
+        #: Injectable so tests can prove the beep is triggered without audio.
+        self._beep = beep or QApplication.beep
 
         self._serial_worker: Optional[SerialWorker] = None
         self._frames: List[EcgFrame] = []
@@ -144,6 +171,11 @@ class MainWindow(QMainWindow):
         self._stats = SessionSummary()
         self._stats_available = False
         self._hr_x10: Optional[int] = None
+        #: Device alarm bit from the most recent frame (bit 2, HR_ALARM).
+        self._device_alarm = False
+        self._alarm = AlarmTracker()
+        self._alarm_status = AlarmStatus(ALARM_KIND_NONE, None)
+        self._sound_enabled = False
         self._state = STATE_SERIAL_IDLE
         self._static_view = False
         self._serial_got_data = False
@@ -237,6 +269,14 @@ class MainWindow(QMainWindow):
         top.addStretch(1)
         top.addWidget(self._plot_sub)
         layout.addLayout(top)
+
+        # Prominent heart-rate alarm prompt.  Hidden while normal, while
+        # invalid it turns amber and never says high/low.
+        self._alarm_banner = QLabel("")
+        self._alarm_banner.setObjectName("alarmBanner")
+        self._alarm_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._alarm_banner.setVisible(False)
+        layout.addWidget(self._alarm_banner)
 
         self._plot = pg.PlotWidget()
         self._plot.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -430,6 +470,15 @@ class MainWindow(QMainWindow):
         actions_row = QHBoxLayout()
         actions_row.setSpacing(8)
         actions_row.addStretch(1)
+        # Owner requirement: the sound prompt is a switch, off by default.
+        self._sound_button = QPushButton("提示音：关")
+        self._sound_button.setCheckable(True)
+        self._sound_button.setChecked(False)
+        self._sound_button.setToolTip(
+            "默认关闭；打开后心率过高或过低时电脑发出提示音"
+        )
+        self._sound_button.toggled.connect(self._on_sound_toggled)
+        actions_row.addWidget(self._sound_button)
         self._export_button = QPushButton("导出 CSV")
         self._export_button.clicked.connect(self._on_export_clicked)
         self._open_button = QPushButton("打开 .ECG")
@@ -612,6 +661,7 @@ class MainWindow(QMainWindow):
         self._stop_serial()
         self._state = STATE_DISCONNECTED
         self._apply_state(STATE_DISCONNECTED)
+        self._clear_alarm()
         self._conn_hint.setText(
             "串口已断开，波形已保留。可重新点击“连接”重连。"
         )
@@ -659,6 +709,9 @@ class MainWindow(QMainWindow):
         self._stats = SessionSummary()
         self._stats_available = False
         self._hr_x10 = None
+        self._device_alarm = False
+        self._alarm.reset()
+        self._alarm_status = AlarmStatus(ALARM_KIND_NONE, None)
         self._static_view = False
         self._detail_label.setText("")
         self._curve.setData([], [], antialias=True)
@@ -667,11 +720,25 @@ class MainWindow(QMainWindow):
         self._update_hr()
         self._update_stats()
 
+    def _clear_alarm(self) -> None:
+        """Drop any alarm prompt on disconnect (owner requirement)."""
+
+        self._hr_x10 = None
+        self._device_alarm = False
+        self._alarm.reset()
+        self._alarm_status = AlarmStatus(ALARM_KIND_NONE, None)
+        self._update_hr()
+
     def _consume_frames(self, frames: List[EcgFrame]) -> None:
         for frame in frames:
             self._frames.append(frame)
             self._buffer.append_frame(frame)
             self._hr_x10 = frame.hr_x10 if frame.hr_valid else HR_INVALID
+            # The current firmware mirrors the device alarm state into both
+            # status and waveform flags, so the PC follows the device.
+            self._device_alarm = bool(
+                frame.flag_bits & FrameFlags.HR_ALARM
+            )
         if frames:
             self._update_hr()
 
@@ -739,6 +806,7 @@ class MainWindow(QMainWindow):
         self._detail_label.setText("串口 %s：%s" % (port, message))
         self._update_serial_controls()
         if kind == "disconnected":
+            self._clear_alarm()
             self._plot_title.setText("实时心电波形 · 连接已断开")
             self._conn_hint.setText(
                 "串口已自动关闭：%s。波形已保留，可重新点击“连接”重连。"
@@ -757,29 +825,59 @@ class MainWindow(QMainWindow):
             self._show_plot_hint("串口打开失败")
             self.statusBar().showMessage("串口打开失败：%s" % message)
 
+    def _on_sound_toggled(self, checked: bool) -> None:
+        self._sound_enabled = bool(checked)
+        self._sound_button.setText("提示音：开" if checked else "提示音：关")
+
     def _update_hr(self) -> None:
-        text, valid = hr_display(self._hr_x10)
-        if self._hr_x10 is None:
+        status = self._alarm.update(
+            self._hr_x10, device_alarm=self._device_alarm
+        )
+        was_active = self._alarm_status.active
+        self._alarm_status = status
+
+        # One beep when the alarm starts; the switch is off by default.
+        if status.active and not was_active and self._sound_enabled:
+            self._beep()
+
+        if status.kind == ALARM_KIND_NONE:
             self._hr_value.setText("无数据")
             self._hr_state.setText("无数据")
-            self._hr_state.setStyleSheet("color: #6f8499;")
+            self._hr_state.setStyleSheet("color: %s;" % _MUTED_COLOR)
             self._hr_value.setStyleSheet(
-                "color: #6f8499; font-size: 22px; font-weight: 600;"
+                "color: %s; font-size: 22px; font-weight: 600;" % _MUTED_COLOR
             )
-            return
-        self._hr_value.setText(text)
-        if valid:
-            self._hr_state.setText("心率有效")
-            self._hr_state.setStyleSheet("color: #39d98a;")
+        elif status.kind == ALARM_KIND_INVALID:
+            self._hr_value.setText("—")
+            self._hr_state.setText("心率无效")
+            self._hr_state.setStyleSheet("color: %s;" % _INVALID_COLOR)
             self._hr_value.setStyleSheet(
-                "color: #4dffae; font-size: 58px; font-weight: 700;"
+                "color: %s; font-size: 58px; font-weight: 700;" % _INVALID_COLOR
             )
         else:
-            self._hr_state.setText("心率无效")
-            self._hr_state.setStyleSheet("color: #f5b94a;")
+            text, _valid = hr_display(status.hr_x10)
+            self._hr_value.setText(text)
+            self._hr_state.setText(status.label)
+            color = _ALARM_COLOR if status.active else _NORMAL_COLOR
+            self._hr_state.setStyleSheet("color: %s;" % color)
             self._hr_value.setStyleSheet(
-                "color: #f5b94a; font-size: 58px; font-weight: 700;"
+                "color: %s; font-size: 58px; font-weight: 700;" % color
             )
+
+        self._render_alarm_banner(status)
+
+    def _render_alarm_banner(self, status: AlarmStatus) -> None:
+        if status.kind in (ALARM_KIND_HIGH, ALARM_KIND_LOW):
+            color = _ALARM_COLOR
+        elif status.kind == ALARM_KIND_INVALID:
+            color = _INVALID_COLOR
+        else:
+            self._alarm_banner.clear()
+            self._alarm_banner.setVisible(False)
+            return
+        self._alarm_banner.setText(status.banner)
+        self._alarm_banner.setStyleSheet(_alarm_banner_style(color))
+        self._alarm_banner.setVisible(True)
 
     def _update_stats(self) -> None:
         if not self._stats_available:
