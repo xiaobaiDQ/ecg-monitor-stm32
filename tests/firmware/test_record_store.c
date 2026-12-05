@@ -1,6 +1,11 @@
 /**
  * @file    test_record_store.c
- * @brief   记录块：64 B 文件头、满块/尾块字节布局、CRC、写失败故障路径。
+ * @brief   记录块：64 B 文件头、满块/尾块字节布局、CRC、写失败、文件名分配。
+ *
+ * 主机端没有 SD 卡与 FatFs：用注入的 write 回调（内存 sink）代替真实的
+ * f_write，验证“先写 64 B 文件头、再写 512 B 数据块”的顺序和字节内容；
+ * 文件名存在性用内存里的编号前缀判断代替 f_stat。FatFs 与 SPI 驱动的时序
+ * 只能在真机验证。
  */
 #include "test_util.h"
 #include "record_store.h"
@@ -13,6 +18,8 @@ typedef struct {
     uint32_t len;
     bool     fail_all;
     uint32_t fail_after;   /* 已写字节数达到该值后返回失败 */
+    uint32_t lens[16];     /* 每次写回调的长度，用于校验写顺序 */
+    uint32_t calls;
 } mem_sink_t;
 
 static bool sink_write(void *ctx, const uint8_t *data, uint32_t len)
@@ -28,6 +35,11 @@ static bool sink_write(void *ctx, const uint8_t *data, uint32_t len)
     if ((sink->len + len) > (uint32_t)sizeof(sink->data)) {
         return false;
     }
+
+    if (sink->calls < (uint32_t)(sizeof(sink->lens) / sizeof(sink->lens[0]))) {
+        sink->lens[sink->calls] = len;
+    }
+    ++sink->calls;
 
     memcpy(&sink->data[sink->len], data, len);
     sink->len += len;
@@ -127,7 +139,13 @@ static void test_full_block(void)
     TEST_ASSERT_EQ_U16(crc, get_u16le(&blk[508]));
     TEST_ASSERT_EQ_U32(1u, record_store_block_count());
 
+    /* 写顺序：先 64 B 文件头，再 512 B 数据块。 */
+    TEST_ASSERT_EQ_U32(2u, sink.calls);
+    TEST_ASSERT_EQ_U32(RECORD_STORE_HEADER_BYTES, sink.lens[0]);
+    TEST_ASSERT_EQ_U32(RECORD_STORE_BLOCK_BYTES, sink.lens[1]);
+
     TEST_ASSERT(record_store_stop());
+    TEST_ASSERT_EQ_U32(2u, sink.calls);   /* 满块停止时不再补尾块 */
 }
 
 static void test_partial_block_and_padding(void)
@@ -214,10 +232,81 @@ static void test_write_failure(void)
     TEST_ASSERT(!record_store_feed(&s));
 }
 
+typedef struct {
+    uint32_t max_present;
+} name_ctx_t;
+
+static uint32_t name_number(const char *name)
+{
+    return ((uint32_t)(name[3] - '0') * 1000u) +
+           ((uint32_t)(name[4] - '0') * 100u) +
+           ((uint32_t)(name[5] - '0') * 10u) +
+           (uint32_t)(name[6] - '0');
+}
+
+static bool name_exists_prefix(void *ctx, const char *name)
+{
+    name_ctx_t *c = (name_ctx_t *)ctx;
+
+    if ((c == 0) || (name == 0)) {
+        return true;
+    }
+    return name_number(name) <= c->max_present;
+}
+
+static void test_filename_numbering(void)
+{
+    char name[RECORD_STORE_NAME_BYTES];
+    uint32_t number = 0u;
+    name_ctx_t ctx;
+
+    TEST_ASSERT(record_store_format_name(1u, name, sizeof(name)));
+    TEST_ASSERT(memcmp(name, "ECG0001.ECG", 12u) == 0);
+
+    TEST_ASSERT(record_store_format_name(42u, name, sizeof(name)));
+    TEST_ASSERT(memcmp(name, "ECG0042.ECG", 12u) == 0);
+
+    TEST_ASSERT(record_store_format_name(9999u, name, sizeof(name)));
+    TEST_ASSERT(memcmp(name, "ECG9999.ECG", 12u) == 0);
+
+    /* 编号越界、缓冲过小、空指针都必须拒绝 */
+    TEST_ASSERT(!record_store_format_name(0u, name, sizeof(name)));
+    TEST_ASSERT(!record_store_format_name(10000u, name, sizeof(name)));
+    TEST_ASSERT(!record_store_format_name(1u, name, RECORD_STORE_NAME_BYTES - 1u));
+    TEST_ASSERT(!record_store_format_name(1u, 0, sizeof(name)));
+
+    /* 空卡：从 0001 开始 */
+    ctx.max_present = 0u;
+    TEST_ASSERT(record_store_pick_filename(name_exists_prefix, &ctx,
+                                           name, sizeof(name), &number));
+    TEST_ASSERT_EQ_U32(1u, number);
+    TEST_ASSERT(memcmp(name, "ECG0001.ECG", 12u) == 0);
+
+    /* 已有 0001、0002：选 0003 */
+    ctx.max_present = 2u;
+    TEST_ASSERT(record_store_pick_filename(name_exists_prefix, &ctx,
+                                           name, sizeof(name), &number));
+    TEST_ASSERT_EQ_U32(3u, number);
+    TEST_ASSERT(memcmp(name, "ECG0003.ECG", 12u) == 0);
+
+    /* 编号用尽：0001~9999 全部存在时返回失败 */
+    ctx.max_present = 9999u;
+    TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
+                                            name, sizeof(name), NULL));
+
+    /* 参数保护：回调/输出为空 */
+    TEST_ASSERT(!record_store_pick_filename(0, &ctx, name, sizeof(name), NULL));
+    TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
+                                            0, sizeof(name), NULL));
+    TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
+                                            name, 11u, NULL));
+}
+
 void test_record_store_run(void)
 {
     test_header_layout();
     test_full_block();
     test_partial_block_and_padding();
     test_write_failure();
+    test_filename_numbering();
 }

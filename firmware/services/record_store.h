@@ -19,8 +19,36 @@
 #define RECORD_STORE_SAMPLE_OFFSET  28u
 #define RECORD_STORE_CRC_OFFSET     508u
 
+/** 文件名 "ECG0001.ECG" 的字节数（含结尾 '\0'）。 */
+#define RECORD_STORE_NAME_BYTES     12u
+/** 文件名编号范围：ECG0001.ECG ~ ECG9999.ECG。 */
+#define RECORD_STORE_NAME_MIN       1u
+#define RECORD_STORE_NAME_MAX       9999u
+
 /** 底层写回调：完整写入 len 字节返回 true；ctx 由上层提供。 */
 typedef bool (*record_store_write_fn)(void *ctx, const uint8_t *data, uint32_t len);
+
+/** 文件名是否已被占用：true 表示已存在。 */
+typedef bool (*record_store_name_exists_fn)(void *ctx, const char *name);
+
+/**
+ * @brief 生成指定编号的文件名（8.3 大写）。
+ * @param number 1..9999
+ * @param out    输出缓冲，至少 RECORD_STORE_NAME_BYTES 字节
+ * @return false 编号越界、缓冲为空或太小。
+ */
+bool record_store_format_name(uint32_t number, char *out, uint32_t out_size);
+
+/**
+ * @brief 从 ECG0001.ECG 起寻找第一个未被占用的编号。
+ * @param exists     判断文件是否存在的回调（不可为空）
+ * @param out        输出文件名，至少 RECORD_STORE_NAME_BYTES 字节
+ * @param number_out 输出编号（可为 NULL）
+ * @return false 编号用尽或参数非法。
+ */
+bool record_store_pick_filename(record_store_name_exists_fn exists, void *ctx,
+                                char *out, uint32_t out_size,
+                                uint32_t *number_out);
 
 /**
  * @brief 绑定写入通道；写入函数为空返回 false。

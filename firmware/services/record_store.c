@@ -61,6 +61,60 @@ static bool write_bytes(const uint8_t *data, uint32_t len)
     return true;
 }
 
+bool record_store_format_name(uint32_t number, char *out, uint32_t out_size)
+{
+    char name[RECORD_STORE_NAME_BYTES];
+
+    if ((out == 0) || (out_size < RECORD_STORE_NAME_BYTES) ||
+        (number < RECORD_STORE_NAME_MIN) || (number > RECORD_STORE_NAME_MAX)) {
+        return false;
+    }
+
+    name[0] = 'E';
+    name[1] = 'C';
+    name[2] = 'G';
+    name[3] = (char)('0' + ((number / 1000u) % 10u));
+    name[4] = (char)('0' + ((number / 100u) % 10u));
+    name[5] = (char)('0' + ((number / 10u) % 10u));
+    name[6] = (char)('0' + (number % 10u));
+    name[7] = '.';
+    name[8] = 'E';
+    name[9] = 'C';
+    name[10] = 'G';
+    name[11] = '\0';
+
+    memcpy(out, name, RECORD_STORE_NAME_BYTES);
+    return true;
+}
+
+bool record_store_pick_filename(record_store_name_exists_fn exists, void *ctx,
+                                char *out, uint32_t out_size,
+                                uint32_t *number_out)
+{
+    char name[RECORD_STORE_NAME_BYTES];
+    uint32_t number;
+
+    if ((exists == 0) || (out == 0) ||
+        (out_size < RECORD_STORE_NAME_BYTES)) {
+        return false;
+    }
+
+    for (number = RECORD_STORE_NAME_MIN; number <= RECORD_STORE_NAME_MAX; ++number) {
+        if (!record_store_format_name(number, name, sizeof(name))) {
+            return false;
+        }
+        if (!exists(ctx, name)) {
+            memcpy(out, name, RECORD_STORE_NAME_BYTES);
+            if (number_out != 0) {
+                *number_out = number;
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static void block_begin(uint32_t start_index)
 {
     memset(s_block, 0, sizeof(s_block));

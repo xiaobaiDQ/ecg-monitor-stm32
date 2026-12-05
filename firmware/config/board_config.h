@@ -26,6 +26,7 @@
 #define BOARD_RECORD_BLOCK_SAMPLES  160u    /* 512 B 块 = 160 x int24 */
 #define BOARD_RECORD_BLOCK_BYTES    512u
 #define BOARD_RECORD_FILE_VERSION   1u
+#define BOARD_RECORD_SYNC_BLOCK_COUNT 4u  /* 每 4 个 512 B 数据块 f_sync 一次 */
 #define BOARD_DISPLAY_REFRESH_MS    100u
 /* 界面由 KEY3 切换；自动轮换已停用（2026-12-05）。此宏暂留给文档/测试引用。 */
 #define BOARD_UI_PAGE_ROTATE_MS     0u

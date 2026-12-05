@@ -1,0 +1,34 @@
+FatFs R0.11（Revision 32020）源码来源与许可说明
+=================================================
+
+来源（本机 Keil 器件包，未从网络下载）：
+  E:\Prog\keil\pack\Keil\STM32F2xx_DFP\2.6.0\Middlewares\Third_Party\FatFs\src\
+
+版本：
+  FatFs R0.11，2015-02-09，ff.h 中 _FATFS = 32020。
+
+本目录复制的原文件（未修改）：
+  ff.c
+  ff.h
+  integer.h
+  diskio.h
+  00readme.txt
+  history.txt
+
+原作者版权与许可（见 ff.c / ff.h 文件头原文）：
+  FatFs - FAT file system module  (C)ChaN, 2015
+  FatFs module is a free software opened under the following license:
+  Copyright (C) 2015, ChaN, all right reserved.
+  1. Redistributions of source code must retain the above copyright notice,
+     this condition and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this condition and the following disclaimer in the documentation and/or
+     other materials provided with the distribution.
+  This software is provided by the copyright holder and contributors "AS IS"
+  and any warranties related to this software are DISCLAIMED.
+  The copyright owner or contributors be NOT LIABLE for any damages caused
+  by use of this software.
+
+本目录新增（非 FatFs 原作者代码）：
+  ffconf.h    本项目配置（由器件包 ffconf_template.h 裁剪）
+  diskio.c    本项目 SDCard SPI 驱动的 FatFs 适配层
