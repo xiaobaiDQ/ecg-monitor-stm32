@@ -19,7 +19,13 @@ try:  # pragma: no cover - environment dependent
     from PySide6.QtWidgets import QApplication, QLabel
 
     from pc_host.gui.window import MainWindow
-    from pc_host.protocol import VER_TYPE_WAVE, FrameStreamParser, build_frame
+    from pc_host.protocol import (
+        HR_INVALID,
+        VER_TYPE_WAVE,
+        FrameFlags,
+        FrameStreamParser,
+        build_frame,
+    )
 
     HAS_QT = True
 except ImportError:  # pragma: no cover - exercised on the bare interpreter
@@ -35,6 +41,21 @@ def _decoded_wave_frame(seq=0, start_index=0):
             start_index=start_index,
             hr_x10=720,
             flags=0x02,
+            samples=list(range(20)),
+        )
+    )
+    return frames[0]
+
+
+def _decoded_frame(hr_x10=720, flags=0x02):
+    parser = FrameStreamParser()
+    frames = parser.feed(
+        build_frame(
+            frame_type=VER_TYPE_WAVE,
+            seq=0,
+            start_index=0,
+            hr_x10=hr_x10,
+            flags=flags,
             samples=list(range(20)),
         )
     )
@@ -64,8 +85,8 @@ class GuiSmokeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def _make_window(self):
-        window = MainWindow()
+    def _make_window(self, **kwargs):
+        window = MainWindow(**kwargs)
         window.resize(1100, 700)
         window.show()
         QTest.qWait(350)
@@ -370,6 +391,126 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(len(window._curve.xData), 200)
         self.assertEqual(window._plot_hint.isVisible(), False)
         self.assertEqual(window._hr_x10, 660)
+
+
+@unittest.skipUnless(HAS_QT, "PySide6/pyqtgraph 未安装，跳过界面测试")
+class AlarmGuiTests(unittest.TestCase):
+    """T-013: device-driven heart-rate alarm prompt and sound switch."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_window(self, **kwargs):
+        window = MainWindow(**kwargs)
+        window.resize(1100, 700)
+        window.show()
+        QTest.qWait(350)
+        self.addCleanup(self._close, window)
+        return window
+
+    def _close(self, window):
+        window.close()
+        window.deleteLater()
+        self.app.processEvents()
+
+    def test_sound_switch_defaults_off_and_alarm_banner_is_hidden(self):
+        window = self._make_window()
+        self.assertFalse(window._sound_button.isChecked())
+        self.assertFalse(window._sound_enabled)
+        self.assertEqual(window._sound_button.text(), "提示音：关")
+        self.assertFalse(window._alarm_banner.isVisible())
+
+        window._sound_button.setChecked(True)
+        self.assertTrue(window._sound_enabled)
+        self.assertEqual(window._sound_button.text(), "提示音：开")
+
+    def test_high_device_alarm_shows_red_banner_and_card(self):
+        window = self._make_window()
+        window._on_serial_frame(
+            _decoded_frame(1320, 0x02 | int(FrameFlags.HR_ALARM))
+        )
+
+        self.assertTrue(window._alarm_banner.isVisible())
+        self.assertEqual(window._alarm_banner.text(), "心率过高 · 当前 132 BPM")
+        self.assertEqual(window._hr_state.text(), "心率过高")
+        self.assertIn("#ff6b5e", window._hr_value.styleSheet())
+
+    def test_low_device_alarm_shows_low_banner(self):
+        window = self._make_window()
+        window._on_serial_frame(
+            _decoded_frame(440, 0x02 | int(FrameFlags.HR_ALARM))
+        )
+
+        self.assertTrue(window._alarm_banner.isVisible())
+        self.assertEqual(window._alarm_banner.text(), "心率过低 · 当前 44 BPM")
+        self.assertEqual(window._hr_state.text(), "心率过低")
+
+    def test_invalid_rate_shows_invalid_not_high_or_low(self):
+        window = self._make_window()
+        window._on_serial_frame(
+            _decoded_frame(HR_INVALID, 0x02 | int(FrameFlags.HR_ALARM))
+        )
+
+        self.assertTrue(window._alarm_banner.isVisible())
+        self.assertIn("心率无效", window._alarm_banner.text())
+        self.assertNotIn("过高", window._alarm_banner.text())
+        self.assertNotIn("过低", window._alarm_banner.text())
+        self.assertEqual(window._hr_state.text(), "心率无效")
+        self.assertFalse(window._alarm_status.active)
+
+    def test_device_normal_wins_over_a_high_reading(self):
+        window = self._make_window()
+        window._on_serial_frame(_decoded_frame(1310, 0x02))
+
+        self.assertFalse(window._alarm_banner.isVisible())
+        self.assertEqual(window._hr_state.text(), "心率有效")
+
+    def test_device_alarm_holds_through_the_hysteresis_band(self):
+        window = self._make_window()
+        alarm_flag = 0x02 | int(FrameFlags.HR_ALARM)
+        window._on_serial_frame(_decoded_frame(1310, alarm_flag))
+        window._on_serial_frame(_decoded_frame(1180, alarm_flag))
+
+        self.assertTrue(window._alarm_banner.isVisible())
+        self.assertEqual(window._alarm_banner.text(), "心率过高 · 当前 118 BPM")
+
+        window._on_serial_frame(_decoded_frame(1140, 0x02))
+        self.assertFalse(window._alarm_banner.isVisible())
+        self.assertEqual(window._hr_state.text(), "心率有效")
+
+    def test_disconnect_clears_the_alarm_prompt(self):
+        window = self._make_window()
+        window._on_serial_frame(
+            _decoded_frame(1320, 0x02 | int(FrameFlags.HR_ALARM))
+        )
+        self.assertTrue(window._alarm_banner.isVisible())
+
+        window._on_disconnect_clicked()
+
+        self.assertFalse(window._alarm_banner.isVisible())
+        self.assertEqual(window._hr_state.text(), "无数据")
+        self.assertEqual(window._hr_value.text(), "无数据")
+        self.assertFalse(window._alarm_status.active)
+
+    def test_sound_beeps_once_when_an_alarm_starts_and_is_off_by_default(self):
+        beeps = []
+        window = self._make_window(beep=lambda: beeps.append(1))
+        alarm_flag = 0x02 | int(FrameFlags.HR_ALARM)
+
+        # Off by default: a new alarm must not make a sound.
+        window._on_serial_frame(_decoded_frame(1320, alarm_flag))
+        self.assertEqual(beeps, [])
+
+        window._on_serial_frame(_decoded_frame(800, 0x02))
+        window._sound_button.setChecked(True)
+        window._on_serial_frame(_decoded_frame(1320, alarm_flag))
+        window._on_serial_frame(_decoded_frame(1330, alarm_flag))
+        self.assertEqual(beeps, [1])
+
+        window._on_serial_frame(_decoded_frame(800, 0x02))
+        window._on_serial_frame(_decoded_frame(440, alarm_flag))
+        self.assertEqual(beeps, [1, 1])
 
 
 if __name__ == "__main__":
