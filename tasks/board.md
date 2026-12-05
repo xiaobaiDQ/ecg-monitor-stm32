@@ -16,9 +16,9 @@
 | T-005 | 心电前端由 ADS1292R 改为 AD8232（ADC 定时采样驱动 + 主循环适配） | embedded | 黄 | L2 | T-004 | [tasks/T-005.md](./T-005.md) | done（已合入 `c5be11a`，真机待验证） |
 | T-006 | OLED 心电波形页 + 审查遗留清理 | embedded | 黄 | L2 | T-005 | [tasks/T-006.md](./T-006.md) | done（已合入 `ff3760c`，真机待验证） |
 | T-007 | AD8232 引脚调整到相邻引脚（OUTPUT PA4 / LO- PA5 / LO+ PA6） | embedded | 黄 | L2 | T-006 | [tasks/T-007.md](./T-007.md) | done（已合入 `53e8bff`，真机待验证） |
-| T-008 | 界面改由按键切换，停用自动轮换 | embedded | 黄 | L2 | T-007 | [tasks/T-008.md](./T-008.md) | review（代码由 GM 代写，待老包独立审查） |
-| T-009 | 上位机图形界面 Demo（模拟数据实时波形样稿） | frontend | 黄 | L2 | T-002 | [tasks/T-009.md](./T-009.md) | todo |
-| T-010 | PC13 状态指示灯状态机 | embedded | 黄 | L2 | T-007 | [tasks/T-010.md](./T-010.md) | review（QA PASS，待老板确认合并） |
+| T-008 | 界面改由按键切换，停用自动轮换 | embedded | 黄 | L2 | T-007 | [tasks/T-008.md](./T-008.md) | done（已合入 `60c723f`，已烧录，真机待验证） |
+| T-009 | 上位机图形界面 Demo（模拟数据实时波形样稿） | frontend | 黄 | L2 | T-002 | [tasks/T-009.md](./T-009.md) | done（已合入 `f28b18f`） |
+| T-010 | PC13 状态指示灯状态机 | embedded | 黄 | L2 | T-007 | [tasks/T-010.md](./T-010.md) | done（已合入 `0b2c6d2`，已烧录，真机待验证） |
 | T-011 | 上位机改用串口连接 JDY-31，并增加设备列表 | frontend | 黄 | L2 | T-009 | [tasks/T-011.md](./T-011.md) | review（第二轮 QA PASS，收尾小改动中） |
 | T-012 | 上位机在信号幅度大时显示卡顿（缺陷） | frontend | 黄 | L2 | T-011 | [tasks/T-012.md](./T-012.md) | todo |
 | T-013 | 上位机心率告警提示 | frontend | 黄 | L2 | T-012 | [tasks/T-013.md](./T-013.md) | todo |
