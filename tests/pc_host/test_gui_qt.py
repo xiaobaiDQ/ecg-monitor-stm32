@@ -6,6 +6,7 @@ the whole suite still runs on a bare Python (see T-009 acceptance criteria).
 
 import os
 import tempfile
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -58,15 +59,89 @@ class GuiSmokeTests(unittest.TestCase):
             self.assertTrue(os.path.exists(saved))
             self.assertGreater(os.path.getsize(saved), 5000)
 
-    def test_ble_failure_states_show_chinese_hints(self):
+    def test_serial_mode_and_failure_states_show_chinese_hints(self):
         window = self._make_window()
-        window._on_ble_failed("not_found", "no device found")
-        self.assertEqual(window._state_badge.text(), "未找到设备")
-        self.assertIn("未扫描到", window._conn_hint.text())
+        self.assertEqual(window._serial_button.text(), "串口设备")
+        window._select_source("serial")
+        self.assertEqual(window._state_badge.text(), "未连接")
+        self.assertIn("选择串口", window._conn_hint.text())
 
-        window._on_ble_failed("disconnected", "link lost")
+        window._on_serial_connected("COM5")
+        self.assertEqual(window._state_badge.text(), "已连接")
+        self.assertIn("COM5", window._conn_hint.text())
+
+        window._on_serial_failed("open_failed", "could not open port")
+        self.assertEqual(window._state_badge.text(), "串口打开失败")
+        self.assertIn("无法打开", window._conn_hint.text())
+        self.assertIn("could not open port", window._detail_label.text())
+
+        window._on_serial_failed("disconnected", "link lost")
         self.assertEqual(window._state_badge.text(), "连接断开")
-        self.assertIn("连接中断", window._conn_hint.text())
+        self.assertIn("2 秒", window._conn_hint.text())
+
+    def test_port_dropdown_is_editable_and_baud_defaults(self):
+        window = self._make_window()
+        self.assertTrue(window._port_combo.isEditable())
+        self.assertEqual(window._baud_combo.currentText(), "115200")
+        choices = [
+            window._baud_combo.itemText(index)
+            for index in range(window._baud_combo.count())
+        ]
+        self.assertEqual(
+            choices,
+            ["9600", "19200", "38400", "57600", "115200", "230400"],
+        )
+
+    def test_manual_port_and_baud_are_passed_to_the_worker(self):
+        window = self._make_window()
+        window._select_source("serial")
+        calls = []
+
+        class FakePort:
+            def read(self, _size):
+                time.sleep(0.01)
+                return b""
+
+            def close(self):
+                pass
+
+        def opener(port, baud):
+            calls.append((port, baud))
+            return FakePort()
+
+        window._serial_factory = opener
+        window._port_combo.setEditText("COM9")
+        window._baud_combo.setCurrentIndex(window._baud_combo.findText("230400"))
+        window._connect_serial()
+        QTest.qWait(300)
+
+        self.assertEqual(calls, [("COM9", 230400)])
+        self.assertEqual(window._state_badge.text(), "已连接")
+
+    def test_manual_missing_port_shows_clear_hint_without_crashing(self):
+        window = self._make_window()
+        window._select_source("serial")
+
+        def opener(_port, _baud):
+            raise OSError("could not open port COM7")
+
+        window._serial_factory = opener
+        window._port_combo.setEditText("COM7")
+        window._connect_serial()
+        QTest.qWait(500)
+
+        self.assertEqual(window._state_badge.text(), "串口打开失败")
+        self.assertIn("COM7", window._conn_hint.text())
+        self.assertIn("could not open port COM7", window._detail_label.text())
+
+    def test_empty_manual_port_is_rejected_without_crashing(self):
+        window = self._make_window()
+        window._select_source("serial")
+        window._port_combo.setEditText("   ")
+        window._connect_serial()
+
+        self.assertEqual(window._state_badge.text(), "串口打开失败")
+        self.assertIn("串口名", window._conn_hint.text())
 
     def test_load_ecg_file_shows_trace_and_duration(self):
         from pc_host.sd_parser import EcgFileHeader, make_blocks, write_ecg_file

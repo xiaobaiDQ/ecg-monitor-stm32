@@ -1,7 +1,7 @@
 """PySide6 + pyqtgraph main window for the ECG PC host demo.
 
 The window is intentionally self-contained: it reads frames from the existing
-``pc_host`` modules (mock source, BLE worker, ``.ECG`` parser) and never
+``pc_host`` modules (mock source, serial worker, ``.ECG`` parser) and never
 re-implements protocol or statistics logic.  All operator text is Chinese.
 """
 
@@ -17,6 +17,7 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -30,18 +31,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..ble_receiver import ReceiverConfig
 from ..protocol import HR_INVALID, EcgFrame
-from .ble_worker import BleWorker
 from .core import (
-    SOURCE_BLE,
+    BAUDRATE_CHOICES,
+    SERIAL_BAUDRATE,
     SOURCE_MOCK,
+    SOURCE_SERIAL,
     STATE_CONNECTED,
     STATE_CONNECTING,
     STATE_DISCONNECTED,
     STATE_FILE,
     STATE_MOCK,
-    STATE_NOT_FOUND,
+    STATE_OPEN_FAILED,
+    STATE_SERIAL_IDLE,
     MockEcgSource,
     SessionSummary,
     WaveformBuffer,
@@ -49,7 +51,11 @@ from .core import (
     describe_connection,
     export_frames_csv,
     hr_display,
+    list_serial_ports,
+    normalize_baudrate,
+    normalize_port_text,
 )
+from .serial_worker import SerialWorker
 
 pg.setConfigOptions(antialias=True, background="#080d14", foreground="#8fa3b8")
 
@@ -73,6 +79,16 @@ QLabel#statValue { font-size: 22px; font-weight: 600; color: #dce8f2; }
 QLabel#statKey { font-size: 12px; color: #7d93a8; }
 QLabel#connHint { font-size: 12px; color: #93a6b9; }
 QLabel#detail { font-size: 10px; color: #5f7488; }
+QComboBox {
+    background-color: #0e1620; border: 1px solid #23384d; border-radius: 8px;
+    padding: 7px 10px; color: #d6e2ee; }
+QComboBox:hover { border-color: #2e5070; }
+QComboBox:disabled { color: #4a5c6d; border-color: #182636; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView {
+    background-color: #0e1620; border: 1px solid #23384d; color: #d6e2ee;
+    selection-background-color: #183049; selection-color: #f2f7fb;
+    outline: none; }
 QPushButton {
     background-color: #122031; border: 1px solid #23384d; border-radius: 8px;
     padding: 8px 16px; color: #d6e2ee; }
@@ -103,24 +119,32 @@ class MainWindow(QMainWindow):
     def __init__(
         self,
         source: str = SOURCE_MOCK,
-        name_prefix: str = "HC-08",
-        scan_timeout_s: float = 10.0,
+        serial_port: Optional[str] = None,
+        baudrate: int = SERIAL_BAUDRATE,
         initial_file: Optional[str] = None,
+        serial_factory=None,
     ) -> None:
         super().__init__()
         self._initial_source = source
         self._initial_file = initial_file
-        self._name_prefix = name_prefix
-        self._scan_timeout_s = scan_timeout_s
+        self._preferred_port = serial_port
+        try:
+            self._baudrate = normalize_baudrate(baudrate)
+        except ValueError:
+            self._baudrate = SERIAL_BAUDRATE
+        self._serial_factory = serial_factory
 
         self._mock_source: Optional[MockEcgSource] = None
-        self._ble_worker: Optional[BleWorker] = None
+        self._serial_worker: Optional[SerialWorker] = None
         self._frames: List[EcgFrame] = []
         self._buffer = WaveformBuffer()
         self._stats = SessionSummary()
         self._hr_x10: Optional[int] = None
         self._state = STATE_MOCK
         self._static_view = False
+        self._serial_got_data = False
+        self._serial_frames_since_fit = 0
+        self._active_port: Optional[str] = None
 
         self._mock_timer = QTimer(self)
         self._mock_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -128,6 +152,7 @@ class MainWindow(QMainWindow):
         self._mock_timer.timeout.connect(self._on_mock_tick)
 
         self._build_ui()
+        self._refresh_ports(select=self._preferred_port)
         self._apply_state(STATE_MOCK)
         self._update_hr()
         self._update_stats()
@@ -170,7 +195,7 @@ class MainWindow(QMainWindow):
 
         status = self.statusBar()
         status.setSizeGripEnabled(False)
-        status.showMessage("就绪 · 模拟数据默认运行，可随时切换真实蓝牙")
+        status.showMessage("就绪 · 模拟数据默认运行，可选择串口设备连接 JDY-31")
 
         self.setStyleSheet(_WINDOW_QSS)
 
@@ -266,6 +291,12 @@ class MainWindow(QMainWindow):
         self._conn_hint = QLabel("")
         self._conn_hint.setObjectName("connHint")
         self._conn_hint.setWordWrap(True)
+        # QLabel wordWrap does not always propagate heightForWidth through the
+        # card layout; reserve room for the longest two/three-line hint.
+        self._conn_hint.setMinimumHeight(48)
+        self._conn_hint.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
         self._detail_label = QLabel("")
         self._detail_label.setObjectName("detail")
         self._detail_label.setWordWrap(True)
@@ -313,35 +344,93 @@ class MainWindow(QMainWindow):
         layout.addWidget(caption)
         return card, layout
 
-    def _build_action_bar(self) -> QHBoxLayout:
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
+    def _build_action_bar(self) -> QVBoxLayout:
+        bar = QVBoxLayout()
+        bar.setSpacing(8)
+
+        connection_row = QHBoxLayout()
+        connection_row.setSpacing(8)
 
         source_label = QLabel("数据源")
         source_label.setObjectName("muted")
-        bar.addWidget(source_label)
+        connection_row.addWidget(source_label)
 
         self._mock_button = QPushButton("模拟数据")
         self._mock_button.setCheckable(True)
-        self._ble_button = QPushButton("真实蓝牙")
-        self._ble_button.setCheckable(True)
+        self._serial_button = QPushButton("串口设备")
+        self._serial_button.setCheckable(True)
         group = QButtonGroup(self)
         group.setExclusive(True)
         self._source_group = group
         group.addButton(self._mock_button)
-        group.addButton(self._ble_button)
+        group.addButton(self._serial_button)
         self._mock_button.clicked.connect(
             lambda _checked=False: self._select_source(SOURCE_MOCK)
         )
-        self._ble_button.clicked.connect(
-            lambda _checked=False: self._select_source(SOURCE_BLE)
+        self._serial_button.clicked.connect(
+            lambda _checked=False: self._select_source(SOURCE_SERIAL)
         )
-        bar.addWidget(self._mock_button)
-        bar.addWidget(self._ble_button)
-        bar.addSpacing(10)
+        connection_row.addWidget(self._mock_button)
+        connection_row.addWidget(self._serial_button)
+        connection_row.addSpacing(12)
 
-        bar.addStretch(1)
+        port_label = QLabel("串口")
+        port_label.setObjectName("muted")
+        connection_row.addWidget(port_label)
 
+        # Editable so an operator can type a port such as ``COM7`` even when it
+        # is not enumerated (the "serial assistant" behaviour requested by the
+        # owner on 2026-12-05).
+        self._port_combo = QComboBox()
+        self._port_combo.setEditable(True)
+        self._port_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._port_combo.setMinimumWidth(300)
+        self._port_combo.setMaximumWidth(460)
+        self._port_combo.setToolTip(
+            "选择已配对的 JDY-31 串口，或直接输入串口名（例如 COM7）"
+        )
+        line_edit = self._port_combo.lineEdit()
+        if line_edit is not None:
+            line_edit.setPlaceholderText("选择或输入串口名，如 COM7")
+            line_edit.setClearButtonEnabled(True)
+        connection_row.addWidget(self._port_combo)
+
+        self._refresh_button = QPushButton("刷新")
+        self._refresh_button.clicked.connect(lambda: self._refresh_ports())
+        self._connect_button = QPushButton("连接")
+        self._connect_button.clicked.connect(self._on_connect_clicked)
+        self._disconnect_button = QPushButton("断开")
+        self._disconnect_button.clicked.connect(self._on_disconnect_clicked)
+        for button in (
+            self._refresh_button,
+            self._connect_button,
+            self._disconnect_button,
+        ):
+            connection_row.addWidget(button)
+
+        baud_label = QLabel("波特率")
+        baud_label.setObjectName("muted")
+        connection_row.addWidget(baud_label)
+
+        self._baud_combo = QComboBox()
+        for rate in BAUDRATE_CHOICES:
+            self._baud_combo.addItem(str(rate))
+        preferred_baud = (
+            self._baudrate if self._baudrate in BAUDRATE_CHOICES else SERIAL_BAUDRATE
+        )
+        self._baud_combo.setCurrentIndex(
+            self._baud_combo.findText(str(preferred_baud))
+        )
+        self._baud_combo.setFixedWidth(96)
+        self._baud_combo.setToolTip("数据位 8、停止位 1、无校验固定不变")
+        connection_row.addWidget(self._baud_combo)
+
+        connection_row.addStretch(1)
+        bar.addLayout(connection_row)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(8)
+        actions_row.addStretch(1)
         self._export_button = QPushButton("导出 CSV")
         self._export_button.clicked.connect(self._on_export_clicked)
         self._open_button = QPushButton("打开 .ECG")
@@ -349,7 +438,8 @@ class MainWindow(QMainWindow):
         self._shot_button = QPushButton("保存截图")
         self._shot_button.clicked.connect(self._on_screenshot_clicked)
         for button in (self._export_button, self._open_button, self._shot_button):
-            bar.addWidget(button)
+            actions_row.addWidget(button)
+        bar.addLayout(actions_row)
 
         self._mock_button.setChecked(True)
         return bar
@@ -365,19 +455,23 @@ class MainWindow(QMainWindow):
             self._select_source(self._initial_source)
 
     def _select_source(self, source: str) -> None:
-        if source == SOURCE_BLE:
-            self._ble_button.setChecked(True)
-            self._start_ble()
+        if source == SOURCE_SERIAL:
+            self._serial_button.setChecked(True)
+            auto_connect = bool(self._preferred_port)
+            self._preferred_port = None
+            self._start_serial(auto_connect=auto_connect)
         else:
             self._mock_button.setChecked(True)
             self._start_mock()
 
     def _start_mock(self) -> None:
-        self._stop_ble()
+        self._stop_serial()
+        self._mock_timer.stop()
         self._reset_session()
         self._mock_source = MockEcgSource()
         self._state = STATE_MOCK
         self._apply_state(STATE_MOCK)
+        self._update_serial_controls()
         self._plot_title.setText("实时心电波形 · 最近 10 秒")
         self._plot_sub.setText("250 SPS · 10 秒滚动窗")
         self._plot.getPlotItem().setLabel("bottom", "时间（秒，0 为当前）")
@@ -386,36 +480,155 @@ class MainWindow(QMainWindow):
         self._mock_timer.start()
         self.statusBar().showMessage("模拟数据已启动 · 250 SPS · 10 秒滚动窗")
 
-    def _start_ble(self) -> None:
-        self._stop_ble()
+    def _start_serial(self, auto_connect: bool = False) -> None:
+        self._stop_serial()
         self._mock_timer.stop()
         self._mock_source = None
         self._reset_session()
+        self._state = STATE_SERIAL_IDLE
+        self._apply_state(STATE_SERIAL_IDLE)
+        self._update_serial_controls()
+        self._plot_title.setText("实时心电波形 · 等待串口数据")
+        self._plot_sub.setText("串口 · %d 8N1" % self._baudrate)
+        self._plot.getPlotItem().setLabel("bottom", "时间（秒，0 为当前）")
+        self._plot.getPlotItem().setXRange(-10.0, 0.0, padding=0)
+        self._plot.getPlotItem().setYRange(-1.2, 1.2, padding=0)
+        self.statusBar().showMessage("请选择串口设备，然后点击“连接”")
+        if auto_connect:
+            self._connect_serial()
+
+    # -- serial port controls ----------------------------------------------
+
+    def _selected_port(self) -> str:
+        """Return the chosen port, including a name typed by hand."""
+
+        text = self._port_combo.currentText()
+        index = self._port_combo.currentIndex()
+        if index >= 0 and text.strip() == self._port_combo.itemText(index).strip():
+            data = self._port_combo.itemData(index)
+            if data:
+                return str(data)
+        return normalize_port_text(text)
+
+    def _selected_baudrate(self) -> int:
+        return normalize_baudrate(self._baud_combo.currentText())
+
+    def _refresh_ports(self, select: Optional[str] = None) -> None:
+        current_text = self._port_combo.currentText().strip()
+        if select is None:
+            select = current_text
+
+        try:
+            ports = list_serial_ports()
+        except RuntimeError as exc:
+            ports = []
+            self.statusBar().showMessage(str(exc))
+
+        self._port_combo.blockSignals(True)
+        self._port_combo.clear()
+        for port in ports:
+            self._port_combo.addItem(port.label, port.device)
+
+        line_edit = self._port_combo.lineEdit()
+        if line_edit is not None:
+            line_edit.setPlaceholderText(
+                "选择或输入串口名，如 COM7"
+                if ports
+                else "未发现串口，可直接输入，如 COM7"
+            )
+
+        if select:
+            try:
+                device = normalize_port_text(select)
+            except ValueError:
+                device = select
+            index = self._port_combo.findData(device)
+            if index >= 0:
+                self._port_combo.setCurrentIndex(index)
+            elif self._port_combo.isEditable():
+                self._port_combo.setEditText(select)
+        elif self._port_combo.count():
+            self._port_combo.setCurrentIndex(0)
+
+        self._port_combo.blockSignals(False)
+        self._update_serial_controls()
+
+    def _update_serial_controls(self) -> None:
+        busy = self._state in (STATE_CONNECTING, STATE_CONNECTED)
+        self._port_combo.setEnabled(not busy)
+        self._refresh_button.setEnabled(not busy)
+        self._baud_combo.setEnabled(not busy)
+        self._connect_button.setEnabled(not busy)
+        self._disconnect_button.setEnabled(busy)
+
+    def _on_connect_clicked(self) -> None:
+        if self._state not in (
+            STATE_SERIAL_IDLE,
+            STATE_OPEN_FAILED,
+            STATE_DISCONNECTED,
+        ):
+            self._serial_button.setChecked(True)
+            self._start_serial()
+        self._connect_serial()
+
+    def _show_input_error(self, message: str) -> None:
+        """Show a clear hint for an invalid/empty manual port without crashing."""
+
+        self._stop_serial()
+        self._state = STATE_OPEN_FAILED
+        self._apply_state(STATE_OPEN_FAILED)
+        self._conn_hint.setText(message)
+        self._detail_label.setText("")
+        self._update_serial_controls()
+        self._plot_title.setText("实时心电波形 · 串口参数有误")
+        self.statusBar().showMessage(message)
+
+    def _connect_serial(self) -> None:
+        if self._state in (STATE_CONNECTING, STATE_CONNECTED):
+            return
+        try:
+            port = self._selected_port()
+            baudrate = self._selected_baudrate()
+        except ValueError as exc:
+            self._show_input_error(str(exc))
+            return
+
+        self._baudrate = baudrate
+        self._stop_serial()
+        self._reset_session()
         self._state = STATE_CONNECTING
         self._apply_state(STATE_CONNECTING)
-        self._plot_title.setText("实时心电波形 · 等待设备数据")
-        self._plot_sub.setText("BLE · HC-08")
-        self._plot.getPlotItem().setYRange(-1.2, 1.2, padding=0)
+        self._update_serial_controls()
+        self._plot_title.setText("实时心电波形 · 正在打开串口")
+        self._plot_sub.setText("%s · %d 8N1" % (port, baudrate))
+        self.statusBar().showMessage("正在打开 %s（%d 8N1）…" % (port, baudrate))
 
-        worker = BleWorker(
-            ReceiverConfig(
-                name_prefix=self._name_prefix,
-                scan_timeout_s=self._scan_timeout_s,
-            )
+        worker = SerialWorker(
+            port,
+            baudrate=baudrate,
+            serial_factory=self._serial_factory,
         )
-        worker.frame_received.connect(self._on_ble_frame)
-        worker.stats_changed.connect(self._on_ble_stats)
-        worker.connected.connect(self._on_ble_connected)
-        worker.failed.connect(self._on_ble_failed)
-        self._ble_worker = worker
+        worker.frame_received.connect(self._on_serial_frame)
+        worker.stats_changed.connect(self._on_serial_stats)
+        worker.connected.connect(self._on_serial_connected)
+        worker.failed.connect(self._on_serial_failed)
+        self._serial_got_data = False
+        self._serial_frames_since_fit = 0
+        self._active_port = port
+        self._serial_worker = worker
         worker.start()
-        self.statusBar().showMessage(
-            "正在扫描 %s 设备（超时 %.0f 秒）…" % (self._name_prefix, self._scan_timeout_s)
-        )
 
-    def _stop_ble(self) -> None:
-        worker = self._ble_worker
-        self._ble_worker = None
+    def _on_disconnect_clicked(self) -> None:
+        self._stop_serial()
+        self._state = STATE_SERIAL_IDLE
+        self._apply_state(STATE_SERIAL_IDLE)
+        self._update_serial_controls()
+        self._plot_title.setText("实时心电波形 · 串口已断开")
+        self.statusBar().showMessage("串口已断开，波形保留，可重新点击“连接”")
+
+    def _stop_serial(self) -> None:
+        worker = self._serial_worker
+        self._serial_worker = None
         if worker is None:
             return
         for signal in (
@@ -429,7 +642,9 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 pass
         worker.stop()
-        worker.wait(3000)
+        if not worker.wait(3000):
+            worker.terminate()
+            worker.wait(1000)
 
     # ------------------------------------------------------------------
     # Session / display updates
@@ -464,33 +679,79 @@ class MainWindow(QMainWindow):
         self._update_stats()
         self._refresh_plot()
 
-    def _on_ble_frame(self, frame) -> None:
+    def _on_serial_frame(self, frame) -> None:
         if self._static_view:
             return
+        if not self._serial_got_data:
+            self._serial_got_data = True
+            self.statusBar().showMessage(
+                "正在接收 %s 的数据" % (self._active_port or "串口")
+            )
         self._consume_frames([frame])
+        self._serial_frames_since_fit += 1
+        if self._serial_frames_since_fit >= 13:  # about once per second
+            self._serial_frames_since_fit = 0
+            self._fit_serial_y_range()
         self._refresh_plot()
 
-    def _on_ble_stats(self, snapshot) -> None:
+    def _fit_serial_y_range(self) -> None:
+        """Keep the live trace visible even when its baseline is not 0 mV.
+
+        Real device samples carry an arbitrary DC offset (about 1.6 mV on the
+        bench board), so the fixed demo range would clip them out of view.
+        """
+
+        values = self._buffer.values
+        if not values:
+            return
+        low = min(values)
+        high = max(values)
+        span = max(1.0, (high - low) * 1.5)
+        center = (high + low) / 2.0
+        self._plot.getPlotItem().setYRange(
+            center - span / 2.0, center + span / 2.0, padding=0
+        )
+
+    def _on_serial_stats(self, snapshot) -> None:
+        if self._static_view:
+            return
         self._stats = SessionSummary.from_stats(snapshot)
         self._update_stats()
 
-    def _on_ble_connected(self) -> None:
+    def _on_serial_connected(self, port: str) -> None:
         self._state = STATE_CONNECTED
         self._apply_state(STATE_CONNECTED)
+        self._conn_hint.setText("已连接 %s，正在接收串口数据。" % port)
         self._detail_label.setText("")
+        self._update_serial_controls()
         self._plot_title.setText("实时心电波形 · 最近 10 秒")
-        self.statusBar().showMessage("已连接 %s，正在接收 Notify 数据" % self._name_prefix)
+        self._plot_sub.setText("%s · %d 8N1" % (port, self._baudrate))
+        self.statusBar().showMessage("已连接 %s，等待设备数据" % port)
 
-    def _on_ble_failed(self, kind: str, message: str) -> None:
+    def _on_serial_failed(self, kind: str, message: str) -> None:
         self._mock_timer.stop()
-        self._state = STATE_DISCONNECTED if kind == "disconnected" else STATE_NOT_FOUND
+        self._state = (
+            STATE_DISCONNECTED if kind == "disconnected" else STATE_OPEN_FAILED
+        )
         self._apply_state(self._state)
-        self._detail_label.setText("技术信息：%s" % message)
-        self._plot_title.setText("实时心电波形 · 未收到设备数据")
+        port = self._active_port or "所选串口"
+        self._detail_label.setText("串口 %s：%s" % (port, message))
+        self._update_serial_controls()
         if kind == "disconnected":
-            self.statusBar().showMessage("设备连接断开，可重新点击“真实蓝牙”重连")
+            self._plot_title.setText("实时心电波形 · 连接已断开")
+            self._conn_hint.setText(
+                "超过 2 秒没有收到串口数据，串口已自动关闭。可重新点击“连接”重连。"
+            )
+            self.statusBar().showMessage(
+                "连接断开：%s；可重新点击“连接”重连" % message
+            )
         else:
-            self.statusBar().showMessage("未找到 HC-08 设备，请确认设备已上电并在附近")
+            self._plot_title.setText("实时心电波形 · 串口打开失败")
+            self._conn_hint.setText(
+                "无法打开串口 %s。请确认串口名正确、设备已上电，"
+                "且没有被其他程序占用，然后重试。" % port
+            )
+            self.statusBar().showMessage("串口打开失败：%s" % message)
 
     def _update_hr(self) -> None:
         text, valid = hr_display(self._hr_x10)
@@ -595,7 +856,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "打开 .ECG", "文件无法解析：%s" % exc)
             return False
 
-        self._stop_ble()
+        self._stop_serial()
         self._mock_timer.stop()
         self._mock_source = None
         self._reset_session()
@@ -604,8 +865,9 @@ class MainWindow(QMainWindow):
         self._apply_state(STATE_FILE)
         self._source_group.setExclusive(False)
         self._mock_button.setChecked(False)
-        self._ble_button.setChecked(False)
+        self._serial_button.setChecked(False)
         self._source_group.setExclusive(True)
+        self._update_serial_controls()
         self._detail_label.setText(
             "%s Hz · 坏块 %d" % ("{:,}".format(trace.sample_rate), trace.bad_blocks)
         )
@@ -647,7 +909,7 @@ class MainWindow(QMainWindow):
             os.getcwd(),
             "docs",
             "screenshots",
-            "T-009-上位机-%s.png" % datetime.now().strftime("%Y%m%d-%H%M%S"),
+            "T-011-上位机-%s.png" % datetime.now().strftime("%Y%m%d-%H%M%S"),
         )
         path, _ = QFileDialog.getSaveFileName(
             self, "保存窗口截图", default, "PNG 图片 (*.png)"
@@ -680,7 +942,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         self._mock_timer.stop()
-        self._stop_ble()
+        self._stop_serial()
         super().closeEvent(event)
 
 

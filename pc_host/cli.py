@@ -187,8 +187,8 @@ def _cmd_gui(args) -> int:
     try:
         return run_gui(
             source=args.source,
-            name_prefix=args.name_prefix,
-            scan_timeout_s=args.scan_timeout,
+            serial_port=args.port,
+            baudrate=args.baudrate,
             open_ecg=args.open_ecg,
             screenshot=args.screenshot,
             screenshot_delay=args.screenshot_delay,
@@ -260,12 +260,12 @@ def build_parser() -> argparse.ArgumentParser:
     ble.set_defaults(func=_cmd_ble)
 
     gui = subparsers.add_parser("gui", help="open the desktop waveform demo")
-    gui.add_argument("--source", choices=("mock", "ble"), default="mock",
+    gui.add_argument("--source", choices=("mock", "serial"), default="mock",
                      help="initial data source (default mock)")
-    gui.add_argument("--name-prefix", default="HC-08",
-                     help="BLE device name prefix (default HC-08)")
-    gui.add_argument("--scan-timeout", type=float, default=10.0,
-                     help="BLE scan timeout in seconds (default 10)")
+    gui.add_argument("--port", default=None,
+                     help="serial port to connect at startup (for example COM5)")
+    gui.add_argument("--baudrate", type=int, default=115200,
+                     help="serial baud rate (JDY-31: 115200, 8N1)")
     gui.add_argument("--open-ecg", default=None,
                      help="open a .ECG file for playback at startup")
     gui.add_argument("--screenshot", default=None,
