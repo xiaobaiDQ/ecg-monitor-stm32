@@ -7,6 +7,8 @@
  */
 #include "test_util.h"
 #include "hr_detector.h"
+#include "ecg_notch.h"
+#include "board_config.h"
 
 static uint32_t s_noise_seed;
 
@@ -43,7 +45,7 @@ static int32_t synth_sample(uint32_t n, uint32_t period)
     return v;
 }
 
-static void run_bpm(uint16_t bpm)
+static void run_bpm(uint16_t bpm, bool filtered)
 {
     uint32_t period = 30000u / (uint32_t)bpm;
     uint32_t i;
@@ -55,18 +57,28 @@ static void run_bpm(uint16_t bpm)
     int32_t diff;
 
     hr_detector_init();
+    ecg_notch_init();
     s_noise_seed = 1u;
     s.flags = 0u;
 
     for (i = 0u; i < 6000u; ++i) {   /* 12 s */
         s.index = i;
         s.uv = synth_sample(i, period);
+#if (BOARD_FEATURE_ECG_NOTCH != 0)
+        if (filtered) {
+            /* 与固件一致：先过 50 Hz 陷波，再送入心率检测。 */
+            s.uv = ecg_notch_process(s.uv);
+        }
+#else
+        (void)filtered;
+#endif
         hr_detector_feed(&s);
     }
 
     valid = hr_detector_get(&hr_x10, &rr_ms, &valid);
-    printf("hr_detector: %u BPM -> %u (0.1 BPM), rr=%u ms, valid=%d\n",
-           (unsigned)bpm, (unsigned)hr_x10, (unsigned)rr_ms, (int)valid);
+    printf("hr_detector: %u BPM%s -> %u (0.1 BPM), rr=%u ms, valid=%d\n",
+           (unsigned)bpm, filtered ? " (notch)" : "",
+           (unsigned)hr_x10, (unsigned)rr_ms, (int)valid);
 
     TEST_ASSERT(valid);
     diff = (int32_t)hr_x10 - expected;
@@ -135,8 +147,16 @@ static void test_timeout_and_suppression(void)
 
 void test_hr_detector_run(void)
 {
-    run_bpm(60u);
-    run_bpm(90u);
-    run_bpm(120u);
+    run_bpm(60u, false);
+    run_bpm(90u, false);
+    run_bpm(120u, false);
+
+#if (BOARD_FEATURE_ECG_NOTCH != 0)
+    /* 验收要求：同一批 60/90/120 BPM 信号先过 50 Hz 陷波，再送入检测。 */
+    run_bpm(60u, true);
+    run_bpm(90u, true);
+    run_bpm(120u, true);
+#endif
+
     test_timeout_and_suppression();
 }

@@ -19,6 +19,7 @@ firmware/
   services/                 纯 C99 核心，零硬件依赖、零动态内存：
     ecg_types.h             数据契约（V2 2.4 / 8.2）
     crc16_modbus.*          CRC-16/MODBUS
+    ecg_notch.*             50 Hz 工频陷波（Q15 定点二阶 IIR）
     ecg_pipeline.*          24-bit 补码转 µV、512 样本环形缓冲、脱落去抖
     hr_detector.*           定点简化 Pan-Tompkins
     ble_link.*              2:1 抽点、0x11/0x12 帧、CRC 封装
@@ -29,10 +30,26 @@ firmware/
 数据流与 V2 第 2.1 / 5.5 节一致：
 
 ```text
-TIM3 500 Hz -> ADC1 EOC ISR -> AD8232_IsrSample -> ecg_pipeline_push_uv_from_isr(环形缓冲)
+TIM3 500 Hz -> ADC1 EOC ISR -> AD8232_IsrSample -> ecg_notch (50 Hz 陷波)
+         -> ecg_pipeline_push_uv_from_isr(环形缓冲)
 主循环   -> pop -> hr_detector / ecg_waveform / record_store / ble_link -> OLED / SD / HC-08
          -> alarm 状态机 -> 蜂鸣器 / LED
 ```
+
+### 50 Hz 工频陷波（T-014）
+
+`services/ecg_notch.c` 是纯 C99、零硬件依赖的二阶 IIR 陷波，默认启用，位置在
+ADC 中断内、样本进入 `ecg_pipeline` 之前，因此屏幕、心率、蓝牙和存储卡拿到的
+都是滤波后的信号。参数：采样率 500 SPS、中心 50 Hz、Q = 6（带宽约 8.3 Hz），
+Q15 定点系数，逐点约 1~3 µs（Cortex-M3 @72 MHz，72 条指令量级，远小于 2 ms
+采样间隔）。系数按 RBJ Audio EQ Cookbook 的 notch 公式生成，推导与数值见
+`ecg_notch.h`、`ecg_notch.c` 与 `tasks/T-014.md` 第 5 节。
+
+编译开关：`board_config.h` 的 `BOARD_FEATURE_ECG_NOTCH`，默认 `1`；置 `0` 后
+采样路径与加入滤波前完全一致（主机测试断言数也回到基线）。
+
+已知限制：陷波只能压低可测范围内的 50 Hz 干扰；放大器的输出若已被工频干扰
+顶到电源轨（波形削平），滤波无法恢复，需先改善电极接触（尤其是右腿驱动电极）。
 
 ## 2. 主机端单元测试（无需硬件）
 
@@ -53,7 +70,7 @@ E:\DevTools\mingw64\bin\gcc.exe -std=c99 -Wall -Wextra -Werror -O2 `
 期望输出（尾行）：
 
 ```text
-assertions: 1830, failures: 0
+assertions: 2744, failures: 0
 RESULT: PASS
 ```
 
@@ -64,6 +81,9 @@ RESULT: PASS
 - 环形缓冲满溢、丢弃计数、消费后恢复、序号空洞；
 - 导联脱落 50 ms 置位 / 500 ms 恢复（25 / 250 样本 @500 SPS）；
 - 饱和门限（±8388600 LSB）标记；
+- 50 Hz 陷波：50 Hz 衰减 ≥ 20 dB（实测约 47 dB）、5 Hz 与 40 Hz 幅度变化 ≤ ±1 dB、
+  恒定输入稳态逐位不变、连续 10 万点不发散且回到恒定输入无漂移；
+- 60 / 90 / 120 BPM 合成信号先过陷波再送入心率检测，结果仍在 ±5 BPM 内；
 - 记录头 64 B、满块 160 样本、尾块补 0、CRC 覆盖 0~507；
 - 记录写失败（文件头失败 / 数据块失败）后停录并置错误；
 - 合成 QRS 60 / 90 / 120 BPM 检测误差（实测 60.2 / 89.2 / 120.0 BPM），

@@ -835,6 +835,16 @@
               <FilePath>..\services\ad8232_scale.h</FilePath>
             </File>
             <File>
+              <FileName>ecg_notch.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\services\ecg_notch.c</FilePath>
+            </File>
+            <File>
+              <FileName>ecg_notch.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\services\ecg_notch.h</FilePath>
+            </File>
+            <File>
               <FileName>hr_detector.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\services\hr_detector.c</FilePath>
