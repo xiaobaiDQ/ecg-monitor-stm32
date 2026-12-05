@@ -22,7 +22,6 @@
 #define _USE_FASTSEEK           0
 #define _USE_LABEL              0
 #define _USE_FORWARD            0
-#define _USE_BUFF_WO_ALIGNMENT  1   /* 无 DMA，允许非 32 位对齐缓冲 */
 
 /*---------------------------------------------------------------------------/
 / Locale and Namespace Configurations

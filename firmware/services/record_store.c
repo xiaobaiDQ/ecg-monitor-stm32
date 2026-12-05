@@ -100,19 +100,38 @@ bool record_store_pick_filename(record_store_name_exists_fn exists, void *ctx,
     }
 
     for (number = RECORD_STORE_NAME_MIN; number <= RECORD_STORE_NAME_MAX; ++number) {
+        record_store_name_status_t status;
+
         if (!record_store_format_name(number, name, sizeof(name))) {
             return false;
         }
-        if (!exists(ctx, name)) {
+
+        status = exists(ctx, name);
+        if (status == RECORD_STORE_NAME_ERROR) {
+            /* 卡掉线/卷失效：后续 f_stat 必然失败，立即中止而不是空转数千次。 */
+            return false;
+        }
+        if (status == RECORD_STORE_NAME_FREE) {
             memcpy(out, name, RECORD_STORE_NAME_BYTES);
             if (number_out != 0) {
                 *number_out = number;
             }
             return true;
         }
+        if (status != RECORD_STORE_NAME_TAKEN) {
+            return false;
+        }
     }
 
     return false;
+}
+
+sd_state_t record_store_sd_state(bool mounted, bool write_error)
+{
+    if (write_error) {
+        return SD_ERROR;
+    }
+    return mounted ? SD_IDLE : SD_NO_CARD;
 }
 
 static void block_begin(uint32_t start_index)

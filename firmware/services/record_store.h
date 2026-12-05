@@ -28,8 +28,15 @@
 /** 底层写回调：完整写入 len 字节返回 true；ctx 由上层提供。 */
 typedef bool (*record_store_write_fn)(void *ctx, const uint8_t *data, uint32_t len);
 
-/** 文件名是否已被占用：true 表示已存在。 */
-typedef bool (*record_store_name_exists_fn)(void *ctx, const char *name);
+/** 文件名占用检查结果。ERROR 表示读卡失败，调用方应立即中止扫描。 */
+typedef enum {
+    RECORD_STORE_NAME_ERROR = -1,   /* 读写错误（卡掉线、卷失效等） */
+    RECORD_STORE_NAME_FREE  = 0,    /* 不存在，可使用 */
+    RECORD_STORE_NAME_TAKEN = 1     /* 已存在 */
+} record_store_name_status_t;
+
+/** 文件名是否已被占用；返回 ERROR 表示 I/O 失败，扫描必须立即停止。 */
+typedef record_store_name_status_t (*record_store_name_exists_fn)(void *ctx, const char *name);
 
 /**
  * @brief 生成指定编号的文件名（8.3 大写）。
@@ -44,11 +51,18 @@ bool record_store_format_name(uint32_t number, char *out, uint32_t out_size);
  * @param exists     判断文件是否存在的回调（不可为空）
  * @param out        输出文件名，至少 RECORD_STORE_NAME_BYTES 字节
  * @param number_out 输出编号（可为 NULL）
- * @return false 编号用尽或参数非法。
+ * @return false 编号用尽、扫描遇到读写错误或参数非法。
+ * @note  回调返回 RECORD_STORE_NAME_ERROR 时立即返回 false，不再继续试后续编号。
  */
 bool record_store_pick_filename(record_store_name_exists_fn exists, void *ctx,
                                 char *out, uint32_t out_size,
                                 uint32_t *number_out);
+
+/**
+ * @brief 由“已挂载 / 写失败”解析存储卡状态。
+ * @note  写失败优先：卡还在但写超时或卡满时必须报 SD_ERROR，而不是 SD_NO_CARD。
+ */
+sd_state_t record_store_sd_state(bool mounted, bool write_error);
 
 /**
  * @brief 绑定写入通道；写入函数为空返回 false。
