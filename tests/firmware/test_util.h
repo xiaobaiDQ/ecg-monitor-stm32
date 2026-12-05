@@ -60,5 +60,6 @@ void test_ble_link_run(void);
 void test_record_store_run(void);
 void test_hr_detector_run(void);
 void test_alarm_run(void);
+void test_status_led_run(void);
 
 #endif /* TEST_UTIL_H */

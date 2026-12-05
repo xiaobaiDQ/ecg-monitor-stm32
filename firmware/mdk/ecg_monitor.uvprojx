@@ -854,6 +854,16 @@
               <FileType>5</FileType>
               <FilePath>..\services\record_store.h</FilePath>
             </File>
+            <File>
+              <FileName>status_led.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\services\status_led.c</FilePath>
+            </File>
+            <File>
+              <FileName>status_led.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\services\status_led.h</FilePath>
+            </File>
           </Files>
         </Group>
       </Groups>
