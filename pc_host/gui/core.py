@@ -8,7 +8,6 @@ statistics, CSV export and ``.ECG`` parsing are delegated to the existing
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -22,6 +21,14 @@ from ..protocol import (
     frames_to_sample_rows,
 )
 from ..sd_parser import iter_sample_rows, parse_ecg_file, write_csv_rows
+from .ports import (
+    PortChoice,
+    build_port_choices,
+    describe_port,
+    list_serial_ports,
+    normalize_port_text,
+    resolve_port_device,
+)
 
 # ---------------------------------------------------------------------------
 # Display constants
@@ -52,103 +59,8 @@ BAUDRATE_CHOICES = (9600, 19200, 38400, 57600, 115200, 230400)
 
 
 # ---------------------------------------------------------------------------
-# Serial port choices
+# Serial port choices (Qt-independent; defined in ``ports.py``)
 # ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class PortChoice:
-    """One entry of the serial device dropdown."""
-
-    device: str
-    description: str = ""
-
-    @property
-    def label(self) -> str:
-        """Human-readable ``COM5 · 设备描述`` used in the combo box."""
-
-        description = self.description.strip()
-        if not description or description.lower() == "n/a":
-            return self.device
-        return "%s · %s" % (self.device, description)
-
-
-def describe_port(device: str, description: str = "") -> PortChoice:
-    """Normalise a pyserial port entry for display."""
-
-    device = (device or "").strip()
-    if not device:
-        raise ValueError("serial port device name must not be empty")
-    return PortChoice(device=device, description=(description or "").strip())
-
-
-def _port_sort_key(port: PortChoice):
-    match = re.match(r"^([A-Za-z]*)(\d+)$", port.device)
-    if match:
-        return (match.group(1).upper(), int(match.group(2)), port.device)
-    return (port.device.upper(), 0, port.device)
-
-
-def build_port_choices(ports: Iterable[object]) -> List[PortChoice]:
-    """Convert pyserial ``ListPortInfo`` objects into sorted dropdown entries."""
-
-    choices = []
-    for port in ports:
-        device = getattr(port, "device", "")
-        if not device:
-            continue
-        choices.append(describe_port(device, getattr(port, "description", "")))
-    return sorted(choices, key=_port_sort_key)
-
-
-def list_serial_ports() -> List[PortChoice]:
-    """Enumerate serial ports via ``pyserial.tools.list_ports``.
-
-    ``pyserial`` is imported lazily so importing this module (and its unit
-    tests) still works on a bare Python without the optional runtime package.
-    """
-
-    try:
-        from serial.tools import list_ports  # type: ignore[import-not-found]
-    except ImportError as exc:  # pragma: no cover - environment dependent
-        raise RuntimeError(
-            "未安装 pyserial，无法列举串口；请先安装 pc_host/requirements.txt"
-        ) from exc
-    return build_port_choices(list_ports.comports())
-
-
-def normalize_port_text(text: str) -> str:
-    """Turn a combo-box label or a hand-typed name into a serial port name.
-
-    The port dropdown is editable so an operator can type ``COM7`` even when
-    the device is not enumerated yet.  A selected entry shows ``COM5 · 描述``;
-    only the part before the middle dot is the actual port name.
-    """
-
-    value = (text or "").strip()
-    if "·" in value:
-        value = value.split("·", 1)[0].strip()
-    if not value:
-        raise ValueError("请选择或手动输入串口名（例如 COM7）")
-    if any(character.isspace() for character in value):
-        raise ValueError("串口名不能包含空格：%r" % text)
-    if len(value) > 260:
-        raise ValueError("串口名过长：%r" % value)
-
-    match = re.fullmatch(r"(?i)com(\d+)", value)
-    if match:
-        return "COM%d" % int(match.group(1))
-    return value
-
-
-def resolve_port_device(text: str, choices: Sequence[PortChoice]) -> str:
-    """Return the device behind *text*, which may be a label or a typed name."""
-
-    raw = (text or "").strip()
-    for choice in choices:
-        if raw == choice.label:
-            return choice.device
-    return normalize_port_text(raw)
-
 
 def normalize_baudrate(value) -> int:
     """Validate a baud rate against :data:`BAUDRATE_CHOICES`."""

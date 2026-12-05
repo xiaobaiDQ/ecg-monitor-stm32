@@ -13,6 +13,7 @@ venv/
 .venv-t011/
 .venv-t012/
 .venv-t013/
+.venv-t017/
 __pycache__/
 
 # 构建产物与缓存
