@@ -22,7 +22,7 @@
 | T-011 | 上位机改用串口连接 JDY-31，并增加设备列表 | frontend | 黄 | L2 | T-009 | [tasks/T-011.md](./T-011.md) | review（第二轮 QA PASS，收尾小改动中） |
 | T-012 | 上位机在信号幅度大时显示卡顿（缺陷） | frontend | 黄 | L2 | T-011 | [tasks/T-012.md](./T-012.md) | todo |
 | T-013 | 上位机心率告警提示 | frontend | 黄 | L2 | T-012 | [tasks/T-013.md](./T-013.md) | todo |
-| T-014 | 固件加入 50 Hz 陷波滤波 | embedded | 黄 | L2 | T-007 | [tasks/T-014.md](./T-014.md) | todo |
+| T-014 | 固件加入 50 Hz 陷波滤波 | embedded | 黄 | L2 | T-007 | [tasks/T-014.md](./T-014.md) | done（已合入 `f6eba4b`，已烧录，真机待验证） |
 | T-015 | 存储卡改成写真正的文件（FatFs） | embedded | 黄 | L2 | T-014 | [tasks/T-015.md](./T-015.md) | todo |
 
 ## 已验收成果索引（项目长期资产，仅老板确认验收通过后由 GM 追加）
