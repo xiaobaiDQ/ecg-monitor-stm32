@@ -8,6 +8,7 @@ in ``pc_host.mock`` and the ``python -m pc_host mock`` subcommand.
 
 import math
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -15,9 +16,12 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:  # pragma: no cover - environment dependent
+    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QLabel
+    from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel
 
+    from pc_host.gui.core import describe_port
+    from pc_host.gui.history import LastConnection, load_last_connection, save_last_connection
     from pc_host.gui.window import MainWindow
     from pc_host.protocol import (
         HR_INVALID,
@@ -86,6 +90,11 @@ class GuiSmokeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def _make_window(self, **kwargs):
+        # Never read the owner's real history during tests.
+        if "history_path" not in kwargs:
+            tmp = tempfile.mkdtemp(prefix="ecg-t017-")
+            self.addCleanup(shutil.rmtree, tmp, True)
+            kwargs["history_path"] = os.path.join(tmp, "last_connection.json")
         window = MainWindow(**kwargs)
         window.resize(1100, 700)
         window.show()
@@ -223,6 +232,83 @@ class GuiSmokeTests(unittest.TestCase):
             choices,
             ["9600", "19200", "38400", "57600", "115200", "230400"],
         )
+
+    def _sample_ports(self):
+        return [
+            describe_port("COM3", "QCY H3S"),
+            describe_port("COM5", "JDY-31-SPP"),
+            describe_port("COM7", "USB-SERIAL CH340"),
+        ]
+
+    def test_clicking_the_port_text_area_opens_the_list(self):
+        window = self._make_window(port_provider=self._sample_ports)
+        line_edit = window._port_combo.lineEdit()
+        self.assertIsNotNone(line_edit)
+        self.assertFalse(window._port_combo.view().isVisible())
+
+        QTest.mouseClick(line_edit, Qt.MouseButton.LeftButton)
+        QTest.qWait(150)
+
+        self.assertTrue(window._port_combo.view().isVisible())
+        window._port_combo.hidePopup()
+
+    def test_without_history_no_port_is_preselected(self):
+        window = self._make_window(port_provider=self._sample_ports)
+
+        self.assertEqual(window._port_combo.currentIndex(), -1)
+        self.assertEqual(window._port_combo.currentText(), "")
+
+    def test_history_preselects_the_last_good_port_and_baudrate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "last_connection.json")
+            self.assertTrue(
+                save_last_connection(LastConnection("COM5", 9600), path)
+            )
+            window = self._make_window(
+                port_provider=self._sample_ports, history_path=path
+            )
+
+        self.assertEqual(window._port_combo.currentData(), "COM5")
+        self.assertEqual(window._port_combo.currentText(), "COM5 · JDY-31-SPP")
+        self.assertEqual(window._baud_combo.currentText(), "9600")
+        # A remembered port is only preselected; it must not auto-connect.
+        self.assertEqual(window._state_badge.text(), "未连接")
+
+    def test_first_received_frame_remembers_port_and_baudrate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "last_connection.json")
+            window = self._make_window(
+                port_provider=self._sample_ports, history_path=path
+            )
+            window._active_port = "COM5"
+            window._active_baudrate = 9600
+            window._on_serial_frame(_decoded_wave_frame())
+
+            self.assertEqual(
+                load_last_connection(path), LastConnection("COM5", 9600)
+            )
+
+    def test_port_list_contains_the_paired_bluetooth_name(self):
+        window = self._make_window(port_provider=self._sample_ports)
+        labels = [
+            window._port_combo.itemText(index)
+            for index in range(window._port_combo.count())
+        ]
+        self.assertIn("COM3 · QCY H3S", labels)
+        self.assertIn("COM5 · JDY-31-SPP", labels)
+        self.assertNotIn("蓝牙链接上的标准串行", "\n".join(labels))
+
+    def test_clear_button_stays_left_of_the_drop_down_arrow(self):
+        window = self._make_window(port_provider=self._sample_ports)
+        combo = window._port_combo
+        combo.setCurrentIndex(combo.findData("COM5"))
+        QTest.qWait(100)
+
+        button = combo.lineEdit().findChild(QAbstractButton)
+        self.assertIsNotNone(button)
+        button_right = combo.lineEdit().geometry().x() + button.geometry().right()
+        arrow_left = combo.width() - combo.ARROW_WIDTH
+        self.assertLess(button_right, arrow_left)
 
     def test_manual_port_and_baud_are_passed_to_the_worker(self):
         window = self._make_window()
@@ -402,6 +488,11 @@ class AlarmGuiTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def _make_window(self, **kwargs):
+        # Never read the owner's real history during tests.
+        if "history_path" not in kwargs:
+            tmp = tempfile.mkdtemp(prefix="ecg-t017-")
+            self.addCleanup(shutil.rmtree, tmp, True)
+            kwargs["history_path"] = os.path.join(tmp, "last_connection.json")
         window = MainWindow(**kwargs)
         window.resize(1100, 700)
         window.show()

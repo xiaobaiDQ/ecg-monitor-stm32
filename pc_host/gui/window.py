@@ -15,9 +15,19 @@ from typing import List, Optional
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QPointF, QSize, QTimer, Qt
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QComboBox,
     QFileDialog,
@@ -63,6 +73,12 @@ from .core import (
     normalize_baudrate,
     normalize_port_text,
 )
+from .history import (
+    LastConnection,
+    load_last_connection,
+    resolve_initial_connection,
+    save_last_connection,
+)
 from .serial_worker import SerialWorker
 
 pg.setConfigOptions(antialias=True, background="#080d14", foreground="#8fa3b8")
@@ -92,10 +108,17 @@ QComboBox {
     padding: 7px 10px; color: #d6e2ee; }
 QComboBox:hover { border-color: #2e5070; }
 QComboBox:disabled { color: #4a5c6d; border-color: #182636; }
-QComboBox::drop-down { border: none; width: 22px; }
+QComboBox::drop-down {
+    border: none; border-left: 1px solid #23384d; width: 28px; }
+QComboBox::down-arrow { image: none; width: 10px; height: 6px; }
+QComboBox QLineEdit {
+    background: transparent; border: none; color: #d6e2ee;
+    selection-background-color: #183049; selection-color: #f2f7fb;
+    padding-right: 6px; }
+QComboBox:disabled QLineEdit { color: #4a5c6d; }
 QComboBox QAbstractItemView {
     background-color: #0e1620; border: 1px solid #23384d; color: #d6e2ee;
-    selection-background-color: #183049; selection-color: #f2f7fb;
+    padding: 4px; selection-background-color: #183049; selection-color: #f2f7fb;
     outline: none; }
 QPushButton {
     background-color: #122031; border: 1px solid #23384d; border-radius: 8px;
@@ -129,11 +152,117 @@ def _alarm_banner_style(color: str) -> str:
     )
 
 
+def _clear_button_icon() -> QIcon:
+    """A light-grey × for the editable field (the style default is black)."""
+
+    pixmap = QPixmap(14, 14)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(QPen(QColor("#9fb4c8"), 1.6))
+    painter.drawLine(4, 4, 10, 10)
+    painter.drawLine(10, 4, 4, 10)
+    painter.end()
+    return QIcon(pixmap)
+
+
 #: Accent colours used by the heart-rate card and the alarm banner.
 _ALARM_COLOR = "#ff6b5e"
 _INVALID_COLOR = "#f5b94a"
 _NORMAL_COLOR = "#4dffae"
 _MUTED_COLOR = "#6f8499"
+
+
+class _PortComboBox(QComboBox):
+    """Editable port picker that opens its list from a click anywhere.
+
+    A stock editable ``QComboBox`` only opens when the tiny drop-down subcontrol
+    is clicked; clicking the text area just starts editing.  The owner reported
+    exactly that ("为什么我点击看不到列表"), so the text area now opens the list
+    as well.  Typing (or clicking the clear button) leaves the manual-input
+    path untouched, and the arrow is painted explicitly because the Qt style
+    used here draws none when ``::drop-down`` is customised.
+    """
+
+    #: Width of the drop-down subcontrol in ``_WINDOW_QSS``.
+    ARROW_WIDTH = 28
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._attach_line_edit(self.lineEdit())
+
+    def _attach_line_edit(self, edit) -> None:
+        if edit is None:
+            return
+        edit.installEventFilter(self)
+        edit.textEdited.connect(self._on_text_edited)
+
+    def setLineEdit(self, edit) -> None:  # noqa: N802 - Qt override
+        super().setLineEdit(edit)
+        self._attach_line_edit(edit)
+
+    def _on_text_edited(self, _text: str) -> None:
+        # Typing is the manual-input path; do not keep the list in the way.
+        if self.view().isVisible():
+            self.hidePopup()
+
+    def _clear_button(self):
+        edit = self.lineEdit()
+        if edit is None:
+            return None
+        button = edit.findChild(QAbstractButton)
+        if button is not None and button.isVisible():
+            return button
+        return None
+
+    def _clicked_clear_button(self, pos) -> bool:
+        button = self._clear_button()
+        return button is not None and button.geometry().contains(pos)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
+        if (
+            obj is self.lineEdit()
+            and event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+            and not self._clicked_clear_button(event.position().toPoint())
+        ):
+            # Let the line edit process the click first, then open the list so
+            # the text stays editable and the caret lands where clicked.
+            QTimer.singleShot(0, self._open_popup)
+            return False
+        return super().eventFilter(obj, event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().mousePressEvent(event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if event.position().toPoint().x() >= self.width() - self.ARROW_WIDTH:
+            # The drop-down subcontrol already toggled the list.
+            return
+        QTimer.singleShot(0, self._open_popup)
+
+    def _open_popup(self) -> None:
+        if not self.isEnabled() or self.count() == 0:
+            return
+        if not self.view().isVisible():
+            self.showPopup()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#9fb4c8" if self.isEnabled() else "#4a5c6d"))
+        centre_x = self.width() - self.ARROW_WIDTH / 2.0 - 2.0
+        centre_y = self.height() / 2.0
+        points = [
+            QPointF(centre_x - 5.0, centre_y - 3.0),
+            QPointF(centre_x + 5.0, centre_y - 3.0),
+            QPointF(centre_x, centre_y + 3.0),
+        ]
+        painter.drawPolygon(QPolygonF(points))
 
 
 class MainWindow(QMainWindow):
@@ -153,14 +282,26 @@ class MainWindow(QMainWindow):
         initial_file: Optional[str] = None,
         serial_factory=None,
         beep=None,
+        *,
+        port_provider=None,
+        history_path: Optional[str] = None,
     ) -> None:
         super().__init__()
         self._initial_file = initial_file
-        self._preferred_port = serial_port
-        try:
-            self._baudrate = normalize_baudrate(baudrate)
-        except ValueError:
-            self._baudrate = SERIAL_BAUDRATE
+        #: Serial enumeration is injectable so tests are deterministic and do
+        #: not depend on the machine's real COM ports.
+        self._port_provider = port_provider or list_serial_ports
+        self._history_path = history_path
+
+        # Command line wins; otherwise preselect the last port that delivered
+        # data.  No history means no preselection at all.
+        initial = resolve_initial_connection(
+            serial_port, baudrate, load_last_connection(history_path)
+        )
+        self._baudrate = initial.baudrate
+        self._preferred_port = initial.port if initial.auto_connect else None
+        self._initial_port = initial.port
+
         self._serial_factory = serial_factory
         #: Injectable so tests can prove the beep is triggered without audio.
         self._beep = beep or QApplication.beep
@@ -185,7 +326,7 @@ class MainWindow(QMainWindow):
         self._active_baudrate = self._baudrate
 
         self._build_ui()
-        self._refresh_ports(select=self._preferred_port)
+        self._refresh_ports(select=self._initial_port)
         self._apply_state(STATE_SERIAL_IDLE)
         self._update_hr()
         self._update_stats()
@@ -417,21 +558,25 @@ class MainWindow(QMainWindow):
 
         # Editable so an operator can type a port such as ``COM7`` even when it
         # is not enumerated (the "serial assistant" behaviour requested by the
-        # owner on 2026-12-05).
-        self._port_combo = QComboBox()
-        self._port_combo.setEditable(True)
-        self._port_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        # Wide enough for "COM5 · 蓝牙链接上的标准串行 (COM5)" without the
-        # editable line edit scrolling the first character out of view.
+        # owner on 2026-12-05).  ``_PortComboBox`` also opens the list when the
+        # text area is clicked (owner feedback 2026-12-05).
+        self._port_combo = _PortComboBox()
+        # Wide enough for "COM5 · JDY-31-SPP" without the editable line edit
+        # scrolling the first character out of view.
         self._port_combo.setMinimumWidth(400)
         self._port_combo.setMaximumWidth(620)
         self._port_combo.setToolTip(
-            "选择已配对的 JDY-31 串口，或直接输入串口名（例如 COM7）"
+            "点击展开串口列表；也可以直接输入串口名（如 COM7），"
+            "按 Esc 收起列表后输入"
         )
         line_edit = self._port_combo.lineEdit()
         if line_edit is not None:
             line_edit.setPlaceholderText("选择或输入串口名，如 COM7")
             line_edit.setClearButtonEnabled(True)
+            clear_button = line_edit.findChild(QAbstractButton)
+            if clear_button is not None:
+                clear_button.setIcon(_clear_button_icon())
+                clear_button.setIconSize(QSize(12, 12))
         connection_row.addWidget(self._port_combo)
 
         self._refresh_button = QPushButton("刷新")
@@ -555,7 +700,7 @@ class MainWindow(QMainWindow):
             select = current_text
 
         try:
-            ports = list_serial_ports()
+            ports = self._port_provider()
         except RuntimeError as exc:
             ports = []
             self.statusBar().showMessage(str(exc))
@@ -583,8 +728,12 @@ class MainWindow(QMainWindow):
                 self._port_combo.setCurrentIndex(index)
             elif self._port_combo.isEditable():
                 self._port_combo.setEditText(select)
-        elif self._port_combo.count():
-            self._port_combo.setCurrentIndex(0)
+        else:
+            # No history and no --port: do not guess the first device (the
+            # owner's first port was a headset, not the ECG link).
+            self._port_combo.setCurrentIndex(-1)
+            if line_edit is not None:
+                line_edit.clear()
 
         self._port_combo.blockSignals(False)
         self._update_serial_controls()
@@ -656,6 +805,17 @@ class MainWindow(QMainWindow):
         self._active_port = port
         self._serial_worker = worker
         worker.start()
+
+    def _remember_connection(self) -> None:
+        """Persist the port that actually delivered data (first frame only)."""
+
+        port = self._active_port
+        if not port:
+            return
+        save_last_connection(
+            LastConnection(port=port, baudrate=self._active_baudrate),
+            self._history_path,
+        )
 
     def _on_disconnect_clicked(self) -> None:
         self._stop_serial()
@@ -747,6 +907,7 @@ class MainWindow(QMainWindow):
             return
         if not self._serial_got_data:
             self._serial_got_data = True
+            self._remember_connection()
             self._hide_plot_hint()
             self.statusBar().showMessage(
                 "正在接收 %s 的数据" % (self._active_port or "串口")
