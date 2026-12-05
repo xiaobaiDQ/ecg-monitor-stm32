@@ -12,9 +12,8 @@ from typing import Optional
 
 def run_gui(
     *,
-    source: str = "mock",
-    name_prefix: str = "HC-08",
-    scan_timeout_s: float = 10.0,
+    serial_port: Optional[str] = None,
+    baudrate: int = 115200,
     open_ecg: Optional[str] = None,
     screenshot: Optional[str] = None,
     screenshot_delay: float = 2.0,
@@ -36,9 +35,8 @@ def run_gui(
     app.setFont(QFont("Microsoft YaHei UI", 10))
 
     window = MainWindow(
-        source=source,
-        name_prefix=name_prefix,
-        scan_timeout_s=scan_timeout_s,
+        serial_port=serial_port,
+        baudrate=baudrate,
         initial_file=open_ecg,
     )
     window.show()

@@ -1,9 +1,10 @@
 # pc_host — 便携式单导联心电监测上位机骨架
 
-python/bleak 上位机的协议帧重组、SD `.ECG` 解析与离线联调骨架，严格对齐
+上位机的协议帧重组、SD `.ECG` 解析与离线联调骨架，严格对齐
 《便携式心电监测装置-工程实施方案-v2》第 7 节。核心协议与 SD 解析只依赖
-Python 3.10+ 标准库；图形界面需要 `PySide6` + `pyqtgraph`，真实 BLE 连接需要
-`bleak`。
+Python 3.10+ 标准库；图形界面需要 `PySide6` + `pyqtgraph`，连接真实设备
+（JDY-31，蓝牙 3.0 SPP）需要 `pyserial`。`bleak` 仅供旧命令行 `ble` 子命令，
+图形界面不再使用。
 
 ## 目录结构
 
@@ -11,11 +12,12 @@ Python 3.10+ 标准库；图形界面需要 `PySide6` + `pyqtgraph`，真实 BLE
 |---|---|
 | `protocol.py` | CRC-16/MODBUS、int24 LE 编解码、帧编解码、`FrameStreamParser` 字节流重组状态机 |
 | `sd_parser.py` | 64 B `ECG1` 文件头 + 512 B `EB01` 数据块解析、尾块/坏块容错、CSV 导出、合成 `.ECG` 工具 |
-| `ble_receiver.py` | 基于 `bleak` 的异步扫描 + Notify 订阅骨架（`bleak` 延迟导入） |
-| `mock.py` | 确定性合成心电流，供离线 `--mock` 与测试使用 |
-| `gui/core.py` | 与 Qt 无关的界面逻辑：10 秒波形缓冲、统计汇总、状态文案、`.ECG` 回放数据 |
+| `ble_receiver.py` | 旧 BLE/HC-08 链路的异步扫描 + Notify 骨架（仅命令行 `ble` 使用，`bleak` 延迟导入） |
+| `mock.py` | 确定性合成心电流，供命令行 `mock` / `ble --mock` 与测试使用（图形界面不再使用） |
+| `gui/core.py` | 与 Qt 无关的界面逻辑：10 秒波形缓冲、统计汇总、状态文案、串口名/描述整理、`.ECG` 回放数据 |
 | `gui/window.py` | PySide6 + pyqtgraph 桌面窗口（波形、心率、连接状态、传输统计） |
-| `gui/ble_worker.py` | 把 `EcgBleReceiver` 放进后台线程，向界面发送帧、统计与断链事件 |
+| `gui/serial_worker.py` | 后台线程用 `pyserial` 打开串口、只读不写，向界面发送帧、统计与断链事件 |
+| `gui/ble_worker.py` | 旧 BLE/HC-08 链路的后台线程（图形界面已不再使用） |
 | `cli.py` / `__main__.py` | `sd2csv` / `inspect` / `mock` / `ble` / `gui` 命令行入口 |
 
 ## 协议对齐（V2 第 7.1～7.3 节）
@@ -55,63 +57,111 @@ channel_cfg=0x0001、gain=6）；随后是连续 512 B 数据块 magic `EB01`
 - 损坏块（magic/CRC 错）与掉电截断尾块会计入 `bad_blocks` 并跳过，不影响其前的
   好块。
 
-## 图形界面 Demo（`python -m pc_host gui`）
+## 图形界面（`python -m pc_host gui`）
 
-窗口默认显示内置模拟心电波形，用于确认上位机方向；真实蓝牙是可选数据源。
+图形界面只提供串口数据源，不再内置模拟数据。真实设备是 JDY-31（蓝牙 3.0 SPP），
+在电脑上表现为一个标准串口（本机为 `COM5`），上位机用 `pyserial` 以 115200 8N1
+打开。启动后窗口处于“未连接”状态，波形区为空并提示“请选择串口后点击连接”，
+心率和传输统计显示“无数据”；选择串口并点击“连接”后才开始接收波形。
 
 ### 安装（依赖只装在仓库内虚拟环境）
 
 在仓库根目录执行（PowerShell）：
 
 ```powershell
-# 1. 在 Worktree 内创建虚拟环境（已被 .gitignore 的 .venv-t009/ 忽略）
-E:\Env\miniconda3\python.exe -m venv .venv-t009
+# 1. 在 Worktree 内创建虚拟环境（已被 .gitignore 的 .venv-t011/ 忽略）
+E:\Env\miniconda3\python.exe -m venv .venv-t011
 
-# 2. 安装图形界面与 BLE 依赖
-.\.venv-t009\Scripts\python.exe -m pip install -r pc_host\requirements.txt
+# 2. 安装界面与串口依赖
+.\.venv-t011\Scripts\python.exe -m pip install -r pc_host\requirements.txt
 
 # 3. 启动
-.\.venv-t009\Scripts\python.exe -m pc_host gui
+.\.venv-t011\Scripts\python.exe -m pc_host gui
 ```
 
 也可以先激活再运行：
 
 ```powershell
-.\.venv-t009\Scripts\Activate.ps1
+.\.venv-t011\Scripts\Activate.ps1
 python -m pc_host gui
 ```
 
 > 不会向 `E:\Env\miniconda3` 等全局 Python 安装任何包；虚拟环境目录
-> `.venv-t009/` 已被 `.gitignore` 忽略，提交中不含安装文件。
+> `.venv-t011/` 已被 `.gitignore` 忽略，提交中不含安装文件。
+
+### 连接 JDY-31（真机步骤）
+
+1. 给板子和 JDY-31 上电。
+2. 在 Windows“设置 → 蓝牙和其他设备”中配对 JDY-31；配对成功后系统会分配
+   一个出站串口，本机实测为 `COM5`（其他机器可能是 `COM3`、`COM6` 等）。
+3. 启动界面，在底部“串口”下拉列表里选择对应串口；列表显示
+   `COM5 · 蓝牙链接上的标准串行 (COM5)` 这样的“串口名 + 设备描述”。
+   如果列表里没有目标设备，可以直接在同一个框里输入串口名（例如 `COM7`）。
+4. 在“波特率”下拉框选择速率，默认 **115200**；可选
+   9600 / 19200 / 38400 / 57600 / 115200 / 230400。数据位、停止位、校验位固定为
+   **8、1、无**，界面不提供修改。
+5. 点击“连接”。界面进入“已连接”，波形开始滚动，“已收帧数 / 有效样本”持续增加；
+   正常链路下“校验失败帧”为 0。
+6. 需要停止时点击“断开”；关闭窗口时后台线程和串口会自动结束，进程可正常退出。
+
+**像串口助手一样手动选择**：串口下拉框是可编辑的。列表为空或目标设备未被枚举时
+（例如驱动刚装好、串口还没出现在列表里），直接输入 `COM7` 再点“连接”即可，不强制
+从列表中选择。手填的串口不存在或打不开时，界面显示“串口打开失败”并给出串口名和
+系统原因（如“拒绝访问”“找不到端口”），程序保持运行，可改正后重试。
+
+**状态文字**：未连接、正在连接、已连接（显示串口名）、连接断开；打开失败
+（串口被占用、设备不存在）会显示“串口打开失败”和具体原因，程序不会崩溃。
+串口打开成功后，连续 2 秒收不到有效数据（包括“打开了但一个字节都没来过”的
+错误串口）会显示“连接断开”并自动关闭串口；已收过帧后中途静默同样按 2 秒
+判断（两处共用 `pc_host.protocol.LINK_TIMEOUT_S`）。断开或连接断开后波形区
+保留最后收到的波形并显示“连接断开”，不会清空，也不会回到模拟状态；可直接
+重新点击“连接”。
+
+**只收不发**：上位机只读取串口，不向设备写任何字节；本任务不实现心跳。
 
 ### 界面内容
 
 - **波形主体**：250 SPS、最近 10 秒滚动窗，网格与 mV 刻度，绿色心电轨迹。
-- **心率**：大字 BPM，并显示“心率有效 / 心率无效 / 等待数据”。
-- **连接状态**：模拟数据 / 正在连接 / 已连接 / 未找到设备 / 连接断开 / 文件回放。
-- **传输统计**：已收帧数、校验失败帧、丢帧数、有效样本。
-- **操作**：切换模拟数据或真实蓝牙、导出本次数据为 CSV、打开 SD 卡 `.ECG`
-  文件回放、保存窗口截图（窗口自带的 `QWidget.grab()`，无需手动截屏）。
+  串口数据会自动适配纵向范围（真实设备有约 1.6 mV 的直流偏置，固定 ±1.2 mV
+  会把它裁到屏幕外）；文件回放保持固定量程。
+- **心率**：大字 BPM，并显示“心率有效 / 心率无效 / 无数据”。
+- **连接状态**：未连接 / 正在连接 / 已连接 / 串口打开失败 / 连接断开 / 文件回放。
+- **传输统计**：已收帧数、校验失败帧、丢帧数、有效样本；未收到数据时显示“—”。
+- **操作**：刷新/连接/断开串口、在可编辑下拉框中选择或手动输入串口名、
+  选择波特率、导出本次数据为 CSV、打开 SD 卡 `.ECG` 文件回放、保存窗口截图
+  （窗口自带的 `QWidget.grab()`）。底部数据源区域只有“串口设备”，没有模拟数据入口。
+
+### 关于 `dropped_samples`（界面不显示）
+
+`protocol.py` 按“上一帧波形 `start_index + count`”与“本帧 `start_index`”的差值
+累计 `dropped_samples`。固件在 500 SPS 采样后做 2:1 抽点，只上传全局序号为
+偶数的样本（250 SPS），所以相邻两帧的 `start_index` 相差 40，而每帧只有 20 个
+样本；解析器把 20 的差值误判成丢样，导致真机数据上 `dropped_samples` 约为
+`(波形帧数 - 1) × 20`（80 帧那批数据为 1480）。这不是真实丢样，`samples_total`
+和波形本身是正确的。界面因此不展示该值；是否修正解析器由 GM 另开任务决定。
 
 ### 常用启动参数
 
 ```powershell
-# 默认：模拟数据
+# 启动后为未连接状态，先选串口再点“连接”
 python -m pc_host gui
 
-# 真实蓝牙：扫描 HC-08 前缀；找不到设备或断开都会在界面明确提示，程序不崩
-python -m pc_host gui --source ble --name-prefix HC-08 --scan-timeout 10
+# 启动即连接 COM5；不指定 --port 时先选串口再点“连接”
+python -m pc_host gui --port COM5 --baudrate 115200
 
 # 启动时直接回放 .ECG 文件
 python -m pc_host gui --open-ecg ECG0001.ECG
 
 # 自动截图并退出（用于留档；截图由窗口自己保存）
-python -m pc_host gui --screenshot docs\screenshots\T-009-main.png `
+python -m pc_host gui --screenshot docs\screenshots\T-011-live-waveform.png `
   --screenshot-delay 3 --exit-after 5
 ```
 
-截图示例见 `docs/screenshots/T-009-main.png`、`T-009-ble-not-found.png`、
-`T-009-file-playback.png`。
+截图示例见 `docs/screenshots/T-011-startup.png`（启动未连接、波形区提示）、
+`T-011-live-waveform.png`（COM5 真机实时波形，71 帧 / 1320 样本 / 校验失败 0）、
+`T-011-device-list.png`（设备列表展开）、`T-011-disconnected.png`（能打开但没有数据的
+串口在 2 秒后提示“连接断开”）、`T-011-manual-port-error.png`（手填 `COM7`
+打不开时的提示）。
 
 ## 命令行用法
 
@@ -146,13 +196,19 @@ E:\Env\miniconda3\python.exe -m unittest discover -s tests/pc_host -v
 
 测试仅依赖标准库，覆盖：官方标准帧精确比对、1～20 字节任意分片与粘包/前置垃圾/伪
 `AA 55` 重同步、CRC/类型/count 异常拒绝、2 s 断链、`seq` 回绕与丢帧丢样本统计、
-SD 多满块 + 尾块 + 坏块/截断容错、CSV 列与 `mv` 换算。界面相关用例在缺少
-PySide6/pyqtgraph 时自动跳过，因此在没有 Qt 的全局 Python 下也能全绿。
+SD 多满块 + 尾块 + 坏块/截断容错、CSV 列与 `mv` 换算、串口名/描述整理、手填
+串口名校验、波特率选项校验、串口线程的打开失败、收发只读（记录写调用并断言为 0）、
+“先收到 1 帧再静默”与“打开后始终无数据”两种 2 s 断链、关窗时慢速打开仍会关闭串口。
+界面与串口线程用例在缺少 PySide6/pyqtgraph 时自动跳过，因此在没有 Qt 的全局
+Python 下也能全绿。
 
 ## 待实物确认项（不写死）
 
-- HC-08 的 BLE 服务/特征 UUID、设备名前缀与连接参数：以实物扫描结果为准，
-  `ble_receiver.py` 遍历所有服务并订阅具备 `notify` 属性的特征，不硬编码 UUID。
+- JDY-31 在 Windows 上的串口号由系统配对结果决定（本机为 `COM5`），不要写死；
+  界面通过 `pyserial.tools.list_ports` 让操作者选择。
 - 上位机只接收数据，不向设备发送控制命令；协议无 ACK，丢帧统计仅用于评估链路质量。
-- 真机联调需在装有 `bleak` 且蓝牙适配器可用的环境验证：扫描到设备 → 订阅 Notify →
-  CRC 通过进入 CSV/绘图（对应 V2 第 7.6 节送达证据层级）。
+- 真机联调链路：JDY-31 上电并配对 → 选择或手填串口 → 选择波特率（默认 115200）
+  以 8N1 打开 → `FrameStreamParser` 重组 → CRC 通过进入 CSV/绘图（对应 V2 第
+  7.6 节送达证据层级）。
+- 旧 BLE/HC-08 命令行链路（`python -m pc_host ble`）仍保留，需要额外安装 `bleak`；
+  不属于本任务验收范围。

@@ -8,6 +8,7 @@ statistics, CSV export and ``.ECG`` parsing are delegated to the existing
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -29,14 +30,137 @@ from ..sd_parser import iter_sample_rows, parse_ecg_file, write_csv_rows
 WINDOW_SECONDS = 10.0
 
 SOURCE_MOCK = "mock"
-SOURCE_BLE = "ble"
+SOURCE_SERIAL = "serial"
 
 STATE_MOCK = "mock"
+STATE_SERIAL_IDLE = "serial_idle"
 STATE_CONNECTING = "connecting"
 STATE_CONNECTED = "connected"
-STATE_NOT_FOUND = "not_found"
+STATE_OPEN_FAILED = "open_failed"
 STATE_DISCONNECTED = "disconnected"
 STATE_FILE = "file"
+
+#: JDY-31 SPP serial link defaults (see ADR-005).  Data bits, stop bits and
+#: parity stay fixed at 8N1; only the baud rate is selectable.
+SERIAL_BAUDRATE = 115200
+SERIAL_BYTESIZE = 8
+SERIAL_PARITY = "N"
+SERIAL_STOPBITS = 1
+
+#: Baud rates offered by the GUI (default :data:`SERIAL_BAUDRATE`).
+BAUDRATE_CHOICES = (9600, 19200, 38400, 57600, 115200, 230400)
+
+
+# ---------------------------------------------------------------------------
+# Serial port choices
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class PortChoice:
+    """One entry of the serial device dropdown."""
+
+    device: str
+    description: str = ""
+
+    @property
+    def label(self) -> str:
+        """Human-readable ``COM5 · 设备描述`` used in the combo box."""
+
+        description = self.description.strip()
+        if not description or description.lower() == "n/a":
+            return self.device
+        return "%s · %s" % (self.device, description)
+
+
+def describe_port(device: str, description: str = "") -> PortChoice:
+    """Normalise a pyserial port entry for display."""
+
+    device = (device or "").strip()
+    if not device:
+        raise ValueError("serial port device name must not be empty")
+    return PortChoice(device=device, description=(description or "").strip())
+
+
+def _port_sort_key(port: PortChoice):
+    match = re.match(r"^([A-Za-z]*)(\d+)$", port.device)
+    if match:
+        return (match.group(1).upper(), int(match.group(2)), port.device)
+    return (port.device.upper(), 0, port.device)
+
+
+def build_port_choices(ports: Iterable[object]) -> List[PortChoice]:
+    """Convert pyserial ``ListPortInfo`` objects into sorted dropdown entries."""
+
+    choices = []
+    for port in ports:
+        device = getattr(port, "device", "")
+        if not device:
+            continue
+        choices.append(describe_port(device, getattr(port, "description", "")))
+    return sorted(choices, key=_port_sort_key)
+
+
+def list_serial_ports() -> List[PortChoice]:
+    """Enumerate serial ports via ``pyserial.tools.list_ports``.
+
+    ``pyserial`` is imported lazily so importing this module (and its unit
+    tests) still works on a bare Python without the optional runtime package.
+    """
+
+    try:
+        from serial.tools import list_ports  # type: ignore[import-not-found]
+    except ImportError as exc:  # pragma: no cover - environment dependent
+        raise RuntimeError(
+            "未安装 pyserial，无法列举串口；请先安装 pc_host/requirements.txt"
+        ) from exc
+    return build_port_choices(list_ports.comports())
+
+
+def normalize_port_text(text: str) -> str:
+    """Turn a combo-box label or a hand-typed name into a serial port name.
+
+    The port dropdown is editable so an operator can type ``COM7`` even when
+    the device is not enumerated yet.  A selected entry shows ``COM5 · 描述``;
+    only the part before the middle dot is the actual port name.
+    """
+
+    value = (text or "").strip()
+    if "·" in value:
+        value = value.split("·", 1)[0].strip()
+    if not value:
+        raise ValueError("请选择或手动输入串口名（例如 COM7）")
+    if any(character.isspace() for character in value):
+        raise ValueError("串口名不能包含空格：%r" % text)
+    if len(value) > 260:
+        raise ValueError("串口名过长：%r" % value)
+
+    match = re.fullmatch(r"(?i)com(\d+)", value)
+    if match:
+        return "COM%d" % int(match.group(1))
+    return value
+
+
+def resolve_port_device(text: str, choices: Sequence[PortChoice]) -> str:
+    """Return the device behind *text*, which may be a label or a typed name."""
+
+    raw = (text or "").strip()
+    for choice in choices:
+        if raw == choice.label:
+            return choice.device
+    return normalize_port_text(raw)
+
+
+def normalize_baudrate(value) -> int:
+    """Validate a baud rate against :data:`BAUDRATE_CHOICES`."""
+
+    try:
+        baudrate = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise ValueError("波特率必须是整数：%r" % (value,)) from None
+    if baudrate not in BAUDRATE_CHOICES:
+        allowed = "、".join(str(item) for item in BAUDRATE_CHOICES)
+        raise ValueError("不支持的波特率 %d；可选：%s" % (baudrate, allowed))
+    return baudrate
 
 
 # ---------------------------------------------------------------------------
@@ -82,26 +206,31 @@ class ConnectionView:
 
 _STATE_VIEWS = {
     STATE_MOCK: ConnectionView(
-        "模拟数据", "当前使用内置模拟心电流，无需连接设备。", "#39d98a"
+        "内置数据", "当前使用内置心电流，无需连接设备。", "#39d98a"
+    ),
+    STATE_SERIAL_IDLE: ConnectionView(
+        "未连接", "请选择串口设备，然后点击“连接”。", "#93a6b9"
     ),
     STATE_CONNECTING: ConnectionView(
-        "正在连接…", "正在扫描 HC-08 设备并订阅数据，请稍候。", "#f5b94a"
+        "正在连接", "正在打开串口，请稍候。", "#f5b94a"
     ),
     STATE_CONNECTED: ConnectionView(
-        "已连接", "已订阅设备 Notify，正在接收真实心电数据。", "#39d98a"
+        "已连接", "串口已打开，正在接收真实心电数据。", "#39d98a"
     ),
-    STATE_NOT_FOUND: ConnectionView(
-        "未找到设备",
-        "未扫描到 HC-08。请确认设备已上电并在附近，然后重新点击“真实蓝牙”。",
+    STATE_OPEN_FAILED: ConnectionView(
+        "串口打开失败",
+        "无法打开所选串口。请确认串口号正确、设备已上电，且没有被其他程序占用，然后重试。",
         "#ff7a6b",
     ),
     STATE_DISCONNECTED: ConnectionView(
         "连接断开",
-        "设备连接中断，或超过 2 秒没有收到数据。可重新点击“真实蓝牙”重连。",
+        "超过 2 秒没有收到有效数据，串口已自动关闭。可重新点击“连接”重连。",
         "#ff7a6b",
     ),
     STATE_FILE: ConnectionView(
-        "文件回放", "正在显示 .ECG 文件内容，点击“模拟数据”恢复实时波形。", "#4ea1ff"
+        "文件回放",
+        "正在显示 .ECG 文件内容，点击“串口设备”或“连接”返回实时波形。",
+        "#4ea1ff",
     ),
 }
 
@@ -285,20 +414,33 @@ def build_file_trace(path: str) -> FileTrace:
 __all__ = [
     "ConnectionView",
     "FileTrace",
+    "BAUDRATE_CHOICES",
     "MockEcgSource",
-    "SOURCE_BLE",
+    "PortChoice",
+    "SERIAL_BAUDRATE",
+    "SERIAL_BYTESIZE",
+    "SERIAL_PARITY",
+    "SERIAL_STOPBITS",
     "SOURCE_MOCK",
+    "SOURCE_SERIAL",
     "STATE_CONNECTED",
     "STATE_CONNECTING",
     "STATE_DISCONNECTED",
     "STATE_FILE",
     "STATE_MOCK",
-    "STATE_NOT_FOUND",
+    "STATE_OPEN_FAILED",
+    "STATE_SERIAL_IDLE",
     "SessionSummary",
     "WINDOW_SECONDS",
     "WaveformBuffer",
     "build_file_trace",
+    "build_port_choices",
     "describe_connection",
+    "describe_port",
     "export_frames_csv",
     "hr_display",
+    "list_serial_ports",
+    "normalize_baudrate",
+    "normalize_port_text",
+    "resolve_port_device",
 ]

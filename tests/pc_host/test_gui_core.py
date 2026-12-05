@@ -4,23 +4,32 @@ import csv
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from pc_host.gui.core import (
-    SOURCE_BLE,
+    BAUDRATE_CHOICES,
+    SERIAL_BAUDRATE,
     SOURCE_MOCK,
+    SOURCE_SERIAL,
     STATE_CONNECTED,
     STATE_CONNECTING,
     STATE_DISCONNECTED,
     STATE_FILE,
     STATE_MOCK,
-    STATE_NOT_FOUND,
+    STATE_OPEN_FAILED,
+    STATE_SERIAL_IDLE,
     MockEcgSource,
     SessionSummary,
     WaveformBuffer,
     build_file_trace,
+    build_port_choices,
     describe_connection,
+    describe_port,
     export_frames_csv,
     hr_display,
+    normalize_baudrate,
+    normalize_port_text,
+    resolve_port_device,
 )
 from pc_host.protocol import HR_INVALID, ParserStats
 from pc_host.sd_parser import EcgFileHeader, make_blocks, write_ecg_file
@@ -81,28 +90,118 @@ class ConnectionTextTests(unittest.TestCase):
     def test_all_states_have_chinese_text(self):
         states = (
             STATE_MOCK,
+            STATE_SERIAL_IDLE,
             STATE_CONNECTING,
             STATE_CONNECTED,
-            STATE_NOT_FOUND,
+            STATE_OPEN_FAILED,
             STATE_DISCONNECTED,
             STATE_FILE,
         )
         labels = [describe_connection(state).label for state in states]
         self.assertEqual(
             labels,
-            ["模拟数据", "正在连接…", "已连接", "未找到设备", "连接断开", "文件回放"],
+            [
+                "内置数据",
+                "未连接",
+                "正在连接",
+                "已连接",
+                "串口打开失败",
+                "连接断开",
+                "文件回放",
+            ],
         )
         for state in states:
             view = describe_connection(state)
             self.assertTrue(view.hint)
             self.assertTrue(view.color.startswith("#"))
 
+    def test_file_playback_hint_points_at_serial_entry_points(self):
+        view = describe_connection(STATE_FILE)
+        self.assertNotIn("模拟数据", view.hint)
+        self.assertIn("串口设备", view.hint)
+        self.assertIn("连接", view.hint)
+
     def test_unknown_state_is_rejected(self):
         with self.assertRaises(ValueError):
             describe_connection("on_fire")
 
     def test_sources_are_distinct(self):
-        self.assertNotEqual(SOURCE_MOCK, SOURCE_BLE)
+        self.assertNotEqual(SOURCE_MOCK, SOURCE_SERIAL)
+
+
+class PortChoiceTests(unittest.TestCase):
+    def test_label_contains_port_and_description(self):
+        port = describe_port("COM5", "蓝牙链接上的标准串行")
+        self.assertEqual(port.device, "COM5")
+        self.assertEqual(port.label, "COM5 · 蓝牙链接上的标准串行")
+
+    def test_label_skips_empty_or_na_description(self):
+        self.assertEqual(describe_port("COM5").label, "COM5")
+        self.assertEqual(describe_port("COM5", "n/a").label, "COM5")
+        self.assertEqual(describe_port("COM5", "  ").label, "COM5")
+
+    def test_empty_device_is_rejected(self):
+        with self.assertRaises(ValueError):
+            describe_port("", "something")
+
+    def test_build_port_choices_sorts_numerically_and_skips_empty(self):
+        ports = [
+            SimpleNamespace(device="COM10", description="USB Serial"),
+            SimpleNamespace(device="COM5", description="JDY-31 SPP"),
+            SimpleNamespace(device="", description="ghost"),
+            SimpleNamespace(device="COM1", description="n/a"),
+        ]
+        choices = build_port_choices(ports)
+        self.assertEqual([port.device for port in choices], ["COM1", "COM5", "COM10"])
+        self.assertEqual(choices[1].label, "COM5 · JDY-31 SPP")
+        self.assertEqual(choices[2].label, "COM10 · USB Serial")
+
+    def test_jdy31_baudrate_is_115200(self):
+        self.assertEqual(SERIAL_BAUDRATE, 115200)
+
+
+class ManualPortTests(unittest.TestCase):
+    """The dropdown must accept a hand-typed port (owner addendum 2026-12-05)."""
+
+    def test_plain_manual_name_is_accepted_and_uppercased(self):
+        self.assertEqual(normalize_port_text("com7"), "COM7")
+        self.assertEqual(normalize_port_text("  COM7  "), "COM7")
+
+    def test_selected_label_reduces_to_device_name(self):
+        self.assertEqual(normalize_port_text("COM5 · 蓝牙链接上的标准串行"), "COM5")
+
+    def test_empty_or_whitespace_name_is_rejected_with_chinese_hint(self):
+        for value in ("", "   "):
+            with self.assertRaises(ValueError) as raised:
+                normalize_port_text(value)
+            self.assertIn("串口名", str(raised.exception))
+
+    def test_name_with_inner_space_is_rejected(self):
+        with self.assertRaises(ValueError):
+            normalize_port_text("COM 7")
+
+    def test_resolve_port_device_matches_label_then_falls_back_to_manual(self):
+        choices = [describe_port("COM5", "JDY-31 SPP")]
+        self.assertEqual(resolve_port_device("COM5 · JDY-31 SPP", choices), "COM5")
+        self.assertEqual(resolve_port_device("COM7", choices), "COM7")
+
+
+class BaudrateChoiceTests(unittest.TestCase):
+    def test_choices_match_the_owner_request(self):
+        self.assertEqual(
+            BAUDRATE_CHOICES, (9600, 19200, 38400, 57600, 115200, 230400)
+        )
+
+    def test_default_and_valid_values(self):
+        self.assertEqual(normalize_baudrate(115200), 115200)
+        self.assertEqual(normalize_baudrate("9600"), 9600)
+        self.assertEqual(normalize_baudrate(230400), 230400)
+
+    def test_unsupported_value_is_rejected(self):
+        with self.assertRaises(ValueError):
+            normalize_baudrate(12345)
+        with self.assertRaises(ValueError):
+            normalize_baudrate("fast")
 
 
 class HeartRateTextTests(unittest.TestCase):
