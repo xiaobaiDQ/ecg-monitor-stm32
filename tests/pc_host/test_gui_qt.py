@@ -2,6 +2,8 @@
 
 These are skipped automatically when PySide6/pyqtgraph are not installed, so
 the whole suite still runs on a bare Python (see T-009 acceptance criteria).
+The GUI itself offers the serial data source only; the synthetic stream lives
+in ``pc_host.mock`` and the ``python -m pc_host mock`` subcommand.
 """
 
 import os
@@ -13,13 +15,29 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:  # pragma: no cover - environment dependent
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLabel
 
     from pc_host.gui.window import MainWindow
+    from pc_host.protocol import VER_TYPE_WAVE, FrameStreamParser, build_frame
 
     HAS_QT = True
 except ImportError:  # pragma: no cover - exercised on the bare interpreter
     HAS_QT = False
+
+
+def _decoded_wave_frame(seq=0, start_index=0):
+    parser = FrameStreamParser()
+    frames = parser.feed(
+        build_frame(
+            frame_type=VER_TYPE_WAVE,
+            seq=seq,
+            start_index=start_index,
+            hr_x10=720,
+            flags=0x02,
+            samples=list(range(20)),
+        )
+    )
+    return frames[0]
 
 
 @unittest.skipUnless(HAS_QT, "PySide6/pyqtgraph 未安装，跳过界面测试")
@@ -29,7 +47,7 @@ class GuiSmokeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def _make_window(self):
-        window = MainWindow(source="mock")
+        window = MainWindow()
         window.resize(1100, 700)
         window.show()
         QTest.qWait(350)
@@ -37,31 +55,41 @@ class GuiSmokeTests(unittest.TestCase):
         return window
 
     def _close(self, window):
-        window._mock_timer.stop()
         window.close()
         window.deleteLater()
         self.app.processEvents()
 
-    def test_mock_waveform_starts_and_rolls(self):
+    def test_startup_is_unconnected_with_empty_waveform(self):
         window = self._make_window()
-        first = window._buffer.sample_count
-        self.assertGreater(first, 0)
-        QTest.qWait(250)
-        self.assertGreaterEqual(window._buffer.sample_count, first)
-        self.assertGreater(window._stats.frames, 0)
-        self.assertTrue(window._curve.xData is not None)
+
+        self.assertEqual(window._state_badge.text(), "未连接")
+        self.assertEqual(window._buffer.sample_count, 0)
+        self.assertIsNone(window._curve.xData)
+        self.assertTrue(window._plot_hint.isVisible())
+        self.assertIn("请选择串口后点击连接", window._plot_hint.toPlainText())
+        self.assertEqual(window._hr_value.text(), "无数据")
+        self.assertEqual(window._hr_state.text(), "无数据")
+        self.assertEqual(
+            {label.text() for label in window._stat_values.values()}, {"—"}
+        )
+
+        self.assertFalse(hasattr(window, "_mock_button"))
+        self.assertEqual(window._serial_button.text(), "串口设备")
+        self.assertNotIn("演示", window.windowTitle())
+        app_title = window.findChild(QLabel, "appTitle")
+        self.assertIsNotNone(app_title)
+        self.assertNotIn("演示", app_title.text())
 
     def test_window_can_save_its_own_screenshot(self):
         window = self._make_window()
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "T-009-test.png")
+            path = os.path.join(tmp, "T-011-test.png")
             saved = window.save_screenshot(path)
             self.assertTrue(os.path.exists(saved))
             self.assertGreater(os.path.getsize(saved), 5000)
 
     def test_serial_mode_and_failure_states_show_chinese_hints(self):
         window = self._make_window()
-        self.assertEqual(window._serial_button.text(), "串口设备")
         window._select_source("serial")
         self.assertEqual(window._state_badge.text(), "未连接")
         self.assertIn("选择串口", window._conn_hint.text())
@@ -75,7 +103,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIn("无法打开", window._conn_hint.text())
         self.assertIn("could not open port", window._detail_label.text())
 
-        window._on_serial_failed("disconnected", "link lost")
+        window._on_serial_failed("disconnected", "超过 2 秒未收到串口数据")
         self.assertEqual(window._state_badge.text(), "连接断开")
         self.assertIn("2 秒", window._conn_hint.text())
 
@@ -117,6 +145,7 @@ class GuiSmokeTests(unittest.TestCase):
 
         self.assertEqual(calls, [("COM9", 230400)])
         self.assertEqual(window._state_badge.text(), "已连接")
+        self.assertIn("230400", window._plot_sub.text())
 
     def test_manual_missing_port_shows_clear_hint_without_crashing(self):
         window = self._make_window()
@@ -133,6 +162,103 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(window._state_badge.text(), "串口打开失败")
         self.assertIn("COM7", window._conn_hint.text())
         self.assertIn("could not open port COM7", window._detail_label.text())
+
+    def test_silent_port_shows_disconnected_after_two_seconds(self):
+        window = self._make_window()
+        window._select_source("serial")
+
+        class SilentPort:
+            def __init__(self):
+                self.closed = False
+
+            def read(self, _size):
+                time.sleep(0.02)
+                return b""
+
+            def close(self):
+                self.closed = True
+
+        port = SilentPort()
+        window._serial_factory = lambda _port, _baud: port
+        window._port_combo.setEditText("COM6")
+        window._connect_serial()
+        deadline = time.monotonic() + 5.0
+        while (
+            window._state_badge.text() != "连接断开"
+            and time.monotonic() < deadline
+        ):
+            QTest.qWait(100)
+
+        self.assertEqual(window._state_badge.text(), "连接断开")
+        self.assertIn("没有收到任何数据", window._detail_label.text() or
+                      window._conn_hint.text())
+        self.assertTrue(port.closed)
+
+    def test_disconnect_keeps_the_last_waveform(self):
+        window = self._make_window()
+        window._select_source("serial")
+        window._on_serial_frame(_decoded_wave_frame())
+
+        self.assertEqual(window._buffer.sample_count, 20)
+        self.assertFalse(window._plot_hint.isVisible())
+
+        window._on_disconnect_clicked()
+
+        self.assertEqual(window._state_badge.text(), "连接断开")
+        self.assertEqual(window._buffer.sample_count, 20)
+        self.assertEqual(len(window._curve.xData), 20)
+        self.assertTrue(window._plot_hint.isVisible())
+        self.assertEqual(window._plot_hint.toPlainText(), "连接断开")
+
+    def test_plot_subtitle_uses_the_currently_selected_baudrate(self):
+        window = self._make_window()
+        window._baud_combo.setCurrentIndex(window._baud_combo.findText("9600"))
+        window._select_source("serial")
+
+        self.assertIn("9600", window._plot_sub.text())
+
+        class SilentPort:
+            def read(self, _size):
+                time.sleep(0.01)
+                return b""
+
+            def close(self):
+                pass
+
+        window._serial_factory = lambda _port, _baud: SilentPort()
+        window._port_combo.setEditText("COM8")
+        window._connect_serial()
+        QTest.qWait(200)
+        self.assertIn("COM8 · 9600 8N1", window._plot_sub.text())
+
+    def test_close_during_slow_open_still_closes_the_port(self):
+        window = self._make_window()
+        window.STOP_TIMEOUT_MS = 200
+
+        class SlowPort:
+            def __init__(self):
+                self.closed = False
+
+            def read(self, _size):
+                return b""
+
+            def close(self):
+                self.closed = True
+
+        port = SlowPort()
+
+        def slow_opener(_port, _baud):
+            time.sleep(0.6)
+            return port
+
+        window._serial_factory = slow_opener
+        window._select_source("serial")
+        window._port_combo.setEditText("COM8")
+        window._connect_serial()
+        QTest.qWait(50)
+        window.close()
+
+        self.assertTrue(port.closed)
 
     def test_empty_manual_port_is_rejected_without_crashing(self):
         window = self._make_window()
@@ -159,6 +285,7 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertTrue(window._static_view)
         self.assertIn("文件回放", window._plot_title.text())
         self.assertEqual(len(window._curve.xData), 200)
+        self.assertEqual(window._plot_hint.isVisible(), False)
         self.assertEqual(window._hr_x10, 660)
 
 

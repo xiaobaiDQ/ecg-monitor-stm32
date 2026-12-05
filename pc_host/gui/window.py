@@ -1,8 +1,10 @@
-"""PySide6 + pyqtgraph main window for the ECG PC host demo.
+"""PySide6 + pyqtgraph main window for the ECG PC host.
 
 The window is intentionally self-contained: it reads frames from the existing
-``pc_host`` modules (mock source, serial worker, ``.ECG`` parser) and never
-re-implements protocol or statistics logic.  All operator text is Chinese.
+``pc_host`` modules (serial worker, ``.ECG`` parser) and never re-implements
+protocol or statistics logic.  The GUI only offers the serial data source; the
+synthetic ``pc_host.mock`` stream remains available from the command line.  All
+operator text is Chinese.
 """
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -35,16 +36,13 @@ from ..protocol import HR_INVALID, EcgFrame
 from .core import (
     BAUDRATE_CHOICES,
     SERIAL_BAUDRATE,
-    SOURCE_MOCK,
     SOURCE_SERIAL,
     STATE_CONNECTED,
     STATE_CONNECTING,
     STATE_DISCONNECTED,
     STATE_FILE,
-    STATE_MOCK,
     STATE_OPEN_FAILED,
     STATE_SERIAL_IDLE,
-    MockEcgSource,
     SessionSummary,
     WaveformBuffer,
     build_file_trace,
@@ -116,16 +114,21 @@ def _badge_style(color: str) -> str:
 class MainWindow(QMainWindow):
     """One desktop window: rolling waveform plus HR / link / transfer stats."""
 
+    #: How long ``closeEvent`` waits for the read thread before forcing a close
+    #: of the serial handle.  Tests may lower this to keep the suite fast.
+    STOP_TIMEOUT_MS = 3000
+    #: Extra grace period for a slow port open to return so its handle can be
+    #: closed instead of being leaked by ``terminate()``.
+    STOP_GRACE_MS = 7000
+
     def __init__(
         self,
-        source: str = SOURCE_MOCK,
         serial_port: Optional[str] = None,
         baudrate: int = SERIAL_BAUDRATE,
         initial_file: Optional[str] = None,
         serial_factory=None,
     ) -> None:
         super().__init__()
-        self._initial_source = source
         self._initial_file = initial_file
         self._preferred_port = serial_port
         try:
@@ -134,29 +137,26 @@ class MainWindow(QMainWindow):
             self._baudrate = SERIAL_BAUDRATE
         self._serial_factory = serial_factory
 
-        self._mock_source: Optional[MockEcgSource] = None
         self._serial_worker: Optional[SerialWorker] = None
         self._frames: List[EcgFrame] = []
         self._buffer = WaveformBuffer()
         self._stats = SessionSummary()
+        self._stats_available = False
         self._hr_x10: Optional[int] = None
-        self._state = STATE_MOCK
+        self._state = STATE_SERIAL_IDLE
         self._static_view = False
         self._serial_got_data = False
         self._serial_frames_since_fit = 0
         self._active_port: Optional[str] = None
-
-        self._mock_timer = QTimer(self)
-        self._mock_timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self._mock_timer.setInterval(80)  # 20 samples at 250 SPS
-        self._mock_timer.timeout.connect(self._on_mock_tick)
+        self._active_baudrate = self._baudrate
 
         self._build_ui()
         self._refresh_ports(select=self._preferred_port)
-        self._apply_state(STATE_MOCK)
+        self._apply_state(STATE_SERIAL_IDLE)
         self._update_hr()
         self._update_stats()
         self._refresh_plot()
+        self._show_plot_hint("请选择串口后点击连接")
 
         for key, slot in (
             (QKeySequence.StandardKey.Save, self._on_screenshot_clicked),
@@ -173,7 +173,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
-        self.setWindowTitle("心电监测上位机 · Demo")
+        self.setWindowTitle("心电监测上位机")
         self.resize(1360, 820)
         self.setMinimumSize(1080, 680)
 
@@ -195,7 +195,7 @@ class MainWindow(QMainWindow):
 
         status = self.statusBar()
         status.setSizeGripEnabled(False)
-        status.showMessage("就绪 · 模拟数据默认运行，可选择串口设备连接 JDY-31")
+        status.showMessage("就绪 · 请选择串口设备并连接 JDY-31")
 
         self.setStyleSheet(_WINDOW_QSS)
 
@@ -207,14 +207,14 @@ class MainWindow(QMainWindow):
         titles.setSpacing(2)
         kicker = QLabel("ECG MONITOR  ·  PC HOST")
         kicker.setObjectName("muted")
-        title = QLabel("便携式心电监测 · 上位机演示")
+        title = QLabel("便携式心电监测 · 上位机")
         title.setObjectName("appTitle")
         titles.addWidget(kicker)
         titles.addWidget(title)
         header.addLayout(titles)
         header.addStretch(1)
 
-        self._state_badge = QLabel("模拟数据")
+        self._state_badge = QLabel("未连接")
         self._state_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(self._state_badge)
         return header
@@ -256,6 +256,11 @@ class MainWindow(QMainWindow):
 
         self._glow_curve = item.plot(pen=pg.mkPen((80, 255, 175, 36), width=7))
         self._curve = item.plot(pen=pg.mkPen("#3bf5a4", width=1.8))
+        # Centre hint shown while there is no trace to display (startup,
+        # disconnected, or before the first serial frame arrives).
+        self._plot_hint = pg.TextItem("", color="#7d93a8", anchor=(0.5, 0.5))
+        item.addItem(self._plot_hint)
+        self._plot_hint.hide()
         layout.addWidget(self._plot, 1)
         return card
 
@@ -286,7 +291,7 @@ class MainWindow(QMainWindow):
 
         # Connection -----------------------------------------------------
         conn_card, conn_layout = self._make_card("连接状态")
-        self._conn_label = QLabel("模拟数据")
+        self._conn_label = QLabel("未连接")
         self._conn_label.setObjectName("plotTitle")
         self._conn_hint = QLabel("")
         self._conn_hint.setObjectName("connHint")
@@ -355,22 +360,12 @@ class MainWindow(QMainWindow):
         source_label.setObjectName("muted")
         connection_row.addWidget(source_label)
 
-        self._mock_button = QPushButton("模拟数据")
-        self._mock_button.setCheckable(True)
         self._serial_button = QPushButton("串口设备")
         self._serial_button.setCheckable(True)
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        self._source_group = group
-        group.addButton(self._mock_button)
-        group.addButton(self._serial_button)
-        self._mock_button.clicked.connect(
-            lambda _checked=False: self._select_source(SOURCE_MOCK)
-        )
+        self._serial_button.setChecked(True)
         self._serial_button.clicked.connect(
             lambda _checked=False: self._select_source(SOURCE_SERIAL)
         )
-        connection_row.addWidget(self._mock_button)
         connection_row.addWidget(self._serial_button)
         connection_row.addSpacing(12)
 
@@ -441,7 +436,6 @@ class MainWindow(QMainWindow):
             actions_row.addWidget(button)
         bar.addLayout(actions_row)
 
-        self._mock_button.setChecked(True)
         return bar
 
     # ------------------------------------------------------------------
@@ -452,50 +446,39 @@ class MainWindow(QMainWindow):
         if self._initial_file:
             self.load_ecg_file(self._initial_file)
         else:
-            self._select_source(self._initial_source)
+            self._select_source(SOURCE_SERIAL)
 
     def _select_source(self, source: str) -> None:
-        if source == SOURCE_SERIAL:
-            self._serial_button.setChecked(True)
-            auto_connect = bool(self._preferred_port)
-            self._preferred_port = None
-            self._start_serial(auto_connect=auto_connect)
-        else:
-            self._mock_button.setChecked(True)
-            self._start_mock()
-
-    def _start_mock(self) -> None:
-        self._stop_serial()
-        self._mock_timer.stop()
-        self._reset_session()
-        self._mock_source = MockEcgSource()
-        self._state = STATE_MOCK
-        self._apply_state(STATE_MOCK)
-        self._update_serial_controls()
-        self._plot_title.setText("实时心电波形 · 最近 10 秒")
-        self._plot_sub.setText("250 SPS · 10 秒滚动窗")
-        self._plot.getPlotItem().setLabel("bottom", "时间（秒，0 为当前）")
-        self._plot.getPlotItem().setXRange(-10.0, 0.0, padding=0)
-        self._plot.getPlotItem().setYRange(-1.2, 1.2, padding=0)
-        self._mock_timer.start()
-        self.statusBar().showMessage("模拟数据已启动 · 250 SPS · 10 秒滚动窗")
+        if source != SOURCE_SERIAL:
+            raise ValueError("图形界面只提供串口数据源：%r" % (source,))
+        self._serial_button.setChecked(True)
+        auto_connect = bool(self._preferred_port)
+        self._preferred_port = None
+        self._start_serial(auto_connect=auto_connect)
 
     def _start_serial(self, auto_connect: bool = False) -> None:
         self._stop_serial()
-        self._mock_timer.stop()
-        self._mock_source = None
         self._reset_session()
         self._state = STATE_SERIAL_IDLE
         self._apply_state(STATE_SERIAL_IDLE)
         self._update_serial_controls()
-        self._plot_title.setText("实时心电波形 · 等待串口数据")
-        self._plot_sub.setText("串口 · %d 8N1" % self._baudrate)
+        self._plot_title.setText("实时心电波形 · 最近 10 秒")
+        self._plot_sub.setText("串口 · %d 8N1" % self._current_baudrate())
         self._plot.getPlotItem().setLabel("bottom", "时间（秒，0 为当前）")
         self._plot.getPlotItem().setXRange(-10.0, 0.0, padding=0)
         self._plot.getPlotItem().setYRange(-1.2, 1.2, padding=0)
+        self._show_plot_hint("请选择串口后点击连接")
         self.statusBar().showMessage("请选择串口设备，然后点击“连接”")
         if auto_connect:
             self._connect_serial()
+
+    def _current_baudrate(self) -> int:
+        """Return the baud rate currently chosen in the combo box."""
+
+        try:
+            return self._selected_baudrate()
+        except ValueError:
+            return self._baudrate
 
     # -- serial port controls ----------------------------------------------
 
@@ -581,6 +564,7 @@ class MainWindow(QMainWindow):
         self._detail_label.setText("")
         self._update_serial_controls()
         self._plot_title.setText("实时心电波形 · 串口参数有误")
+        self._show_plot_hint("串口参数有误")
         self.statusBar().showMessage(message)
 
     def _connect_serial(self) -> None:
@@ -594,6 +578,7 @@ class MainWindow(QMainWindow):
             return
 
         self._baudrate = baudrate
+        self._active_baudrate = baudrate
         self._stop_serial()
         self._reset_session()
         self._state = STATE_CONNECTING
@@ -601,6 +586,7 @@ class MainWindow(QMainWindow):
         self._update_serial_controls()
         self._plot_title.setText("实时心电波形 · 正在打开串口")
         self._plot_sub.setText("%s · %d 8N1" % (port, baudrate))
+        self._show_plot_hint("正在打开串口…")
         self.statusBar().showMessage("正在打开 %s（%d 8N1）…" % (port, baudrate))
 
         worker = SerialWorker(
@@ -620,10 +606,15 @@ class MainWindow(QMainWindow):
 
     def _on_disconnect_clicked(self) -> None:
         self._stop_serial()
-        self._state = STATE_SERIAL_IDLE
-        self._apply_state(STATE_SERIAL_IDLE)
+        self._state = STATE_DISCONNECTED
+        self._apply_state(STATE_DISCONNECTED)
+        self._conn_hint.setText(
+            "串口已断开，波形已保留。可重新点击“连接”重连。"
+        )
+        self._detail_label.setText("")
         self._update_serial_controls()
-        self._plot_title.setText("实时心电波形 · 串口已断开")
+        self._plot_title.setText("实时心电波形 · 已断开")
+        self._show_plot_hint("连接断开")
         self.statusBar().showMessage("串口已断开，波形保留，可重新点击“连接”")
 
     def _stop_serial(self) -> None:
@@ -642,9 +633,17 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 pass
         worker.stop()
-        if not worker.wait(3000):
-            worker.terminate()
-            worker.wait(1000)
+        if not worker.wait(self.STOP_TIMEOUT_MS):
+            # The read loop may be stuck in a slow driver open.  Close the
+            # handle from this thread (if it already exists), then give the
+            # open a grace period so its result can be closed too.  Only a
+            # genuinely hung driver reaches terminate(); close once more so a
+            # handle that appeared in the meantime is not leaked.
+            worker.force_close()
+            if not worker.wait(self.STOP_GRACE_MS):
+                worker.terminate()
+                worker.wait(1000)
+            worker.force_close()
 
     # ------------------------------------------------------------------
     # Session / display updates
@@ -654,6 +653,7 @@ class MainWindow(QMainWindow):
         self._frames = []
         self._buffer.clear()
         self._stats = SessionSummary()
+        self._stats_available = False
         self._hr_x10 = None
         self._static_view = False
         self._detail_label.setText("")
@@ -670,20 +670,12 @@ class MainWindow(QMainWindow):
         if frames:
             self._update_hr()
 
-    def _on_mock_tick(self) -> None:
-        if self._mock_source is None or self._static_view:
-            return
-        frames = self._mock_source.step()
-        self._consume_frames(frames)
-        self._stats = SessionSummary.from_stats(self._mock_source.stats)
-        self._update_stats()
-        self._refresh_plot()
-
     def _on_serial_frame(self, frame) -> None:
         if self._static_view:
             return
         if not self._serial_got_data:
             self._serial_got_data = True
+            self._hide_plot_hint()
             self.statusBar().showMessage(
                 "正在接收 %s 的数据" % (self._active_port or "串口")
             )
@@ -716,6 +708,7 @@ class MainWindow(QMainWindow):
         if self._static_view:
             return
         self._stats = SessionSummary.from_stats(snapshot)
+        self._stats_available = True
         self._update_stats()
 
     def _on_serial_connected(self, port: str) -> None:
@@ -725,11 +718,14 @@ class MainWindow(QMainWindow):
         self._detail_label.setText("")
         self._update_serial_controls()
         self._plot_title.setText("实时心电波形 · 最近 10 秒")
-        self._plot_sub.setText("%s · %d 8N1" % (port, self._baudrate))
+        self._plot_sub.setText(
+            "%s · %d 8N1" % (port, self._active_baudrate)
+        )
+        if self._buffer.sample_count == 0:
+            self._show_plot_hint("已连接，等待设备数据")
         self.statusBar().showMessage("已连接 %s，等待设备数据" % port)
 
     def _on_serial_failed(self, kind: str, message: str) -> None:
-        self._mock_timer.stop()
         self._state = (
             STATE_DISCONNECTED if kind == "disconnected" else STATE_OPEN_FAILED
         )
@@ -740,8 +736,10 @@ class MainWindow(QMainWindow):
         if kind == "disconnected":
             self._plot_title.setText("实时心电波形 · 连接已断开")
             self._conn_hint.setText(
-                "超过 2 秒没有收到串口数据，串口已自动关闭。可重新点击“连接”重连。"
+                "串口已自动关闭：%s。波形已保留，可重新点击“连接”重连。"
+                % message
             )
+            self._show_plot_hint("连接断开")
             self.statusBar().showMessage(
                 "连接断开：%s；可重新点击“连接”重连" % message
             )
@@ -751,25 +749,38 @@ class MainWindow(QMainWindow):
                 "无法打开串口 %s。请确认串口名正确、设备已上电，"
                 "且没有被其他程序占用，然后重试。" % port
             )
+            self._show_plot_hint("串口打开失败")
             self.statusBar().showMessage("串口打开失败：%s" % message)
 
     def _update_hr(self) -> None:
         text, valid = hr_display(self._hr_x10)
-        self._hr_value.setText(text)
         if self._hr_x10 is None:
-            self._hr_state.setText("等待数据")
+            self._hr_value.setText("无数据")
+            self._hr_state.setText("无数据")
             self._hr_state.setStyleSheet("color: #6f8499;")
-            self._hr_value.setStyleSheet("color: #4dffae;")
-        elif valid:
+            self._hr_value.setStyleSheet(
+                "color: #6f8499; font-size: 22px; font-weight: 600;"
+            )
+            return
+        self._hr_value.setText(text)
+        if valid:
             self._hr_state.setText("心率有效")
             self._hr_state.setStyleSheet("color: #39d98a;")
-            self._hr_value.setStyleSheet("color: #4dffae;")
+            self._hr_value.setStyleSheet(
+                "color: #4dffae; font-size: 58px; font-weight: 700;"
+            )
         else:
             self._hr_state.setText("心率无效")
             self._hr_state.setStyleSheet("color: #f5b94a;")
-            self._hr_value.setStyleSheet("color: #f5b94a;")
+            self._hr_value.setStyleSheet(
+                "color: #f5b94a; font-size: 58px; font-weight: 700;"
+            )
 
     def _update_stats(self) -> None:
+        if not self._stats_available:
+            for label in self._stat_values.values():
+                label.setText("—")
+            return
         self._stat_values["frames"].setText("{:,}".format(self._stats.frames))
         self._stat_values["crc_errors"].setText("{:,}".format(self._stats.crc_errors))
         self._stat_values["dropped_frames"].setText(
@@ -778,6 +789,19 @@ class MainWindow(QMainWindow):
         self._stat_values["valid_samples"].setText(
             "{:,}".format(self._stats.valid_samples)
         )
+
+    def _show_plot_hint(self, text: str) -> None:
+        """Show a centred hint over the (empty or retained) waveform area."""
+
+        self._plot_hint.setText(text)
+        view = self._plot.getPlotItem().getViewBox().viewRange()
+        x_center = (view[0][0] + view[0][1]) / 2.0
+        y_center = (view[1][0] + view[1][1]) / 2.0
+        self._plot_hint.setPos(x_center, y_center)
+        self._plot_hint.show()
+
+    def _hide_plot_hint(self) -> None:
+        self._plot_hint.hide()
 
     def _apply_state(self, state: str) -> None:
         view = describe_connection(state)
@@ -857,17 +881,13 @@ class MainWindow(QMainWindow):
             return False
 
         self._stop_serial()
-        self._mock_timer.stop()
-        self._mock_source = None
         self._reset_session()
         self._static_view = True
         self._state = STATE_FILE
         self._apply_state(STATE_FILE)
-        self._source_group.setExclusive(False)
-        self._mock_button.setChecked(False)
         self._serial_button.setChecked(False)
-        self._source_group.setExclusive(True)
         self._update_serial_controls()
+        self._hide_plot_hint()
         self._detail_label.setText(
             "%s Hz · 坏块 %d" % ("{:,}".format(trace.sample_rate), trace.bad_blocks)
         )
@@ -897,6 +917,7 @@ class MainWindow(QMainWindow):
         self._hr_x10 = trace.hr_x10
         self._update_hr()
         self._stats = SessionSummary(valid_samples=trace.total_samples)
+        self._stats_available = True
         self._update_stats()
         self.statusBar().showMessage(
             "已打开 %s · 时长 %.2f 秒 · %s 样本"
@@ -941,7 +962,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
-        self._mock_timer.stop()
         self._stop_serial()
         super().closeEvent(event)
 

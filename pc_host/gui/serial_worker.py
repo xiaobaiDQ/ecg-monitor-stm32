@@ -11,12 +11,13 @@ BLE receiver and the offline tests use.
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Callable, Optional
 
 from PySide6.QtCore import QThread, Signal
 
-from ..protocol import FrameStreamParser
+from ..protocol import LINK_TIMEOUT_S, FrameStreamParser
 from .core import (
     SERIAL_BAUDRATE,
     SERIAL_BYTESIZE,
@@ -53,6 +54,8 @@ class SerialWorker(QThread):
         self._serial_factory = serial_factory
         self._time_source = time_source or time.monotonic
         self._stop_requested = False
+        self._handle = None
+        self._handle_lock = threading.Lock()
 
     # -- called from the GUI thread ----------------------------------------
 
@@ -60,6 +63,26 @@ class SerialWorker(QThread):
         """Ask the read loop to close the port and exit as soon as possible."""
 
         self._stop_requested = True
+
+    def force_close(self) -> None:
+        """Close the port handle from any thread.
+
+        Used as a last resort when the read thread does not finish in time
+        (for example a driver that blocks during ``serial.Serial(...)``).
+        Closing an already closed handle is harmless.
+        """
+
+        with self._handle_lock:
+            handle = self._handle
+        if handle is not None:
+            try:
+                handle.close()
+            except Exception:  # pragma: no cover - best effort
+                pass
+
+    def _set_handle(self, handle) -> None:
+        with self._handle_lock:
+            self._handle = handle
 
     # -- serial plumbing ----------------------------------------------------
 
@@ -96,10 +119,12 @@ class SerialWorker(QThread):
             )
             return
 
+        self._set_handle(handle)
         parser = FrameStreamParser()
+        opened_at = self._time_source()
         self.connected.emit(self.port)
         try:
-            self._read_loop(handle, parser)
+            self._read_loop(handle, parser, opened_at)
         except Exception as exc:  # unplugged adapter, driver reset, ...
             self.failed.emit(
                 "disconnected", "%s: %s" % (type(exc).__name__, exc)
@@ -111,7 +136,12 @@ class SerialWorker(QThread):
                 pass
             self.stats_changed.emit(parser.stats.as_dict())
 
-    def _read_loop(self, handle, parser: FrameStreamParser) -> None:
+    def _read_loop(
+        self,
+        handle,
+        parser: FrameStreamParser,
+        opened_at: float,
+    ) -> None:
         last_stats = self._time_source()
         while not self._stop_requested:
             chunk = handle.read(256)
@@ -127,6 +157,20 @@ class SerialWorker(QThread):
 
             if parser.take_link_loss():
                 self.failed.emit("disconnected", "超过 2 秒未收到串口数据")
+                return
+
+            # ``poll_link_timeout()`` only arms itself after the first valid
+            # frame, so a port that opens but never delivers data would stay
+            # "connected" forever.  Measure the silence from the successful
+            # open as well, using the same protocol timeout constant.
+            if (
+                parser.stats.frames_total == 0
+                and now - opened_at > LINK_TIMEOUT_S
+            ):
+                self.failed.emit(
+                    "disconnected",
+                    "串口已打开，但超过 2 秒没有收到任何数据",
+                )
                 return
 
             if now - last_stats >= self.stats_interval_s:

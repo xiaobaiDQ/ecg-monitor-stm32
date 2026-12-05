@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 
-from pc_host.cli import main
+from pc_host.cli import build_parser, main
 from pc_host.sd_parser import make_blocks, write_ecg_file
 
 
@@ -63,6 +63,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("frames_total:", output)
         self.assertTrue(os.path.exists(out))
+
+    def test_gui_has_no_mock_source_option(self):
+        parser = build_parser()
+        args = parser.parse_args(["gui", "--port", "COM5", "--baudrate", "115200"])
+        self.assertEqual(args.port, "COM5")
+        self.assertEqual(args.baudrate, 115200)
+        self.assertFalse(hasattr(args, "source"))
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["gui", "--source", "mock"])
 
     def test_sd2csv_end_to_end(self):
         samples = [((index * 3) % 501) - 250 for index in range(357)]

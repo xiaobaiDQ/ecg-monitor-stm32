@@ -186,7 +186,6 @@ def _cmd_gui(args) -> int:
 
     try:
         return run_gui(
-            source=args.source,
             serial_port=args.port,
             baudrate=args.baudrate,
             open_ecg=args.open_ecg,
@@ -259,9 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     ble.add_argument("--seed", type=int, default=42, help="fragment RNG seed")
     ble.set_defaults(func=_cmd_ble)
 
-    gui = subparsers.add_parser("gui", help="open the desktop waveform demo")
-    gui.add_argument("--source", choices=("mock", "serial"), default="mock",
-                     help="initial data source (default mock)")
+    gui = subparsers.add_parser("gui", help="open the desktop serial waveform window")
     gui.add_argument("--port", default=None,
                      help="serial port to connect at startup (for example COM5)")
     gui.add_argument("--baudrate", type=int, default=115200,

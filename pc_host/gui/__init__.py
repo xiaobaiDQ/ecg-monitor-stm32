@@ -12,7 +12,6 @@ from typing import Optional
 
 def run_gui(
     *,
-    source: str = "mock",
     serial_port: Optional[str] = None,
     baudrate: int = 115200,
     open_ecg: Optional[str] = None,
@@ -36,7 +35,6 @@ def run_gui(
     app.setFont(QFont("Microsoft YaHei UI", 10))
 
     window = MainWindow(
-        source=source,
         serial_port=serial_port,
         baudrate=baudrate,
         initial_file=open_ecg,

@@ -20,12 +20,17 @@ class FakePort:
         self._chunks = list(chunks)
         self.closed = False
         self.reads = 0
+        self.writes = []
 
     def read(self, _size):
         self.reads += 1
         if self._chunks:
             return self._chunks.pop(0)
         return b""
+
+    def write(self, data):
+        # The worker must never call this; record it so the test can prove it.
+        self.writes.append(bytes(data))
 
     def close(self):
         self.closed = True
@@ -96,11 +101,30 @@ class SerialWorkerTests(unittest.TestCase):
         self.assertEqual(failures[0][0], "disconnected")
         self.assertIn("2 秒", failures[0][1])
 
+    def test_silent_port_times_out_even_without_a_first_frame(self):
+        port, frames, _stats, connected, failures = self._run_worker([])
+
+        self.assertTrue(port.closed)
+        self.assertEqual(connected, ["COM5"])
+        self.assertEqual(frames, [])
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0][0], "disconnected")
+        self.assertIn("2 秒", failures[0][1])
+
     def test_worker_never_writes_to_the_port(self):
         port, _frames, _stats, _connected, _failures = self._run_worker(
             [_wave_frame()]
         )
-        self.assertFalse(hasattr(port, "write"))
+        self.assertEqual(port.writes, [])
+
+    def test_force_close_releases_the_handle_from_another_thread(self):
+        port = FakePort([])
+        worker = SerialWorker("COM5", serial_factory=lambda _p, _b: port)
+        worker._set_handle(port)
+
+        worker.force_close()
+
+        self.assertTrue(port.closed)
 
     def test_stop_closes_port_without_failure(self):
         port = FakePort([])
