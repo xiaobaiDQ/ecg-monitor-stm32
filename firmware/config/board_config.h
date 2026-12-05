@@ -27,7 +27,8 @@
 #define BOARD_RECORD_BLOCK_BYTES    512u
 #define BOARD_RECORD_FILE_VERSION   1u
 #define BOARD_DISPLAY_REFRESH_MS    100u
-#define BOARD_UI_PAGE_ROTATE_MS     3000u   /* 暂无按键模块：界面自动轮换周期 */
+/* 界面由 KEY3 切换；自动轮换已停用（2026-12-05）。此宏暂留给文档/测试引用。 */
+#define BOARD_UI_PAGE_ROTATE_MS     0u
 
 /* 告警默认阈值（V2 6.6 节；单位 BPM） */
 #define BOARD_ALARM_DEFAULT_LOW_BPM     50u
