@@ -234,6 +234,8 @@ static void test_write_failure(void)
 
 typedef struct {
     uint32_t max_present;
+    uint32_t error_at;   /* 0=不模拟；>0 时编号 >= error_at 返回读写错误 */
+    uint32_t calls;
 } name_ctx_t;
 
 static uint32_t name_number(const char *name)
@@ -244,14 +246,31 @@ static uint32_t name_number(const char *name)
            (uint32_t)(name[6] - '0');
 }
 
-static bool name_exists_prefix(void *ctx, const char *name)
+static record_store_name_status_t name_exists_prefix(void *ctx, const char *name)
 {
     name_ctx_t *c = (name_ctx_t *)ctx;
+    uint32_t n;
 
     if ((c == 0) || (name == 0)) {
-        return true;
+        return RECORD_STORE_NAME_TAKEN;
     }
-    return name_number(name) <= c->max_present;
+
+    ++c->calls;
+    n = name_number(name);
+    if ((c->error_at != 0u) && (n >= c->error_at)) {
+        return RECORD_STORE_NAME_ERROR;
+    }
+    return (n <= c->max_present) ? RECORD_STORE_NAME_TAKEN
+                                 : RECORD_STORE_NAME_FREE;
+}
+
+static void test_sd_state_priority(void)
+{
+    /* 写失败优先：卡仍挂载也必须报 ERROR，避免界面上把“写超时/卡满”显示成无卡。 */
+    TEST_ASSERT_EQ_U32(SD_ERROR, record_store_sd_state(true, true));
+    TEST_ASSERT_EQ_U32(SD_ERROR, record_store_sd_state(false, true));
+    TEST_ASSERT_EQ_U32(SD_IDLE, record_store_sd_state(true, false));
+    TEST_ASSERT_EQ_U32(SD_NO_CARD, record_store_sd_state(false, false));
 }
 
 static void test_filename_numbering(void)
@@ -276,25 +295,49 @@ static void test_filename_numbering(void)
     TEST_ASSERT(!record_store_format_name(1u, 0, sizeof(name)));
 
     /* 空卡：从 0001 开始 */
+    memset(&ctx, 0, sizeof(ctx));
     ctx.max_present = 0u;
     TEST_ASSERT(record_store_pick_filename(name_exists_prefix, &ctx,
                                            name, sizeof(name), &number));
     TEST_ASSERT_EQ_U32(1u, number);
     TEST_ASSERT(memcmp(name, "ECG0001.ECG", 12u) == 0);
+    TEST_ASSERT_EQ_U32(1u, ctx.calls);
 
     /* 已有 0001、0002：选 0003 */
+    memset(&ctx, 0, sizeof(ctx));
     ctx.max_present = 2u;
     TEST_ASSERT(record_store_pick_filename(name_exists_prefix, &ctx,
                                            name, sizeof(name), &number));
     TEST_ASSERT_EQ_U32(3u, number);
     TEST_ASSERT(memcmp(name, "ECG0003.ECG", 12u) == 0);
+    TEST_ASSERT_EQ_U32(3u, ctx.calls);
 
     /* 编号用尽：0001~9999 全部存在时返回失败 */
+    memset(&ctx, 0, sizeof(ctx));
     ctx.max_present = 9999u;
     TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
                                             name, sizeof(name), NULL));
+    TEST_ASSERT_EQ_U32(9999u, ctx.calls);
+
+    /* 扫描中遇到读写错误：必须立即停止，而不是把其后编号都当“已占用”。 */
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.max_present = 4u;
+    ctx.error_at = 5u;
+    number = 0u;
+    TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
+                                            name, sizeof(name), &number));
+    TEST_ASSERT_EQ_U32(5u, ctx.calls);   /* 只查到出错的那一个编号 */
+    TEST_ASSERT_EQ_U32(0u, number);      /* 失败时不输出编号 */
+
+    /* 第一个编号就出错：一次调用即返回失败。 */
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.error_at = 1u;
+    TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
+                                            name, sizeof(name), NULL));
+    TEST_ASSERT_EQ_U32(1u, ctx.calls);
 
     /* 参数保护：回调/输出为空 */
+    memset(&ctx, 0, sizeof(ctx));
     TEST_ASSERT(!record_store_pick_filename(0, &ctx, name, sizeof(name), NULL));
     TEST_ASSERT(!record_store_pick_filename(name_exists_prefix, &ctx,
                                             0, sizeof(name), NULL));
@@ -308,5 +351,6 @@ void test_record_store_run(void)
     test_full_block();
     test_partial_block_and_padding();
     test_write_failure();
+    test_sd_state_priority();
     test_filename_numbering();
 }

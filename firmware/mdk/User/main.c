@@ -84,9 +84,10 @@ static uint8_t  s_ui_page_dirty;
 
 static bool SD_FileWrite(void *ctx, const uint8_t *data, uint32_t len);
 static uint8_t App_MountSd(void);
-static bool App_FileExists(void *ctx, const char *name);
+static record_store_name_status_t App_FileExists(void *ctx, const char *name);
 static bool App_StartRecording(uint32_t now_ms);
 static void App_CloseRecordFile(void);
+static const char *App_SdStatusText(void);
 static void Display_ShowPageFrame(uint8_t page);
 static void Display_UpdateHr(uint16_t hr_x10, bool valid);
 static void Display_UpdateStatus(const char *line3);
@@ -119,9 +120,11 @@ static uint8_t App_MountSd(void)
 }
 
 /**
-  * @brief  FatFs 文件是否已存在；无法确认时按“占用”处理，避免覆盖旧记录。
+  * @brief  FatFs 文件是否已存在；无法确认时返回 ERROR，让编号扫描立即停止。
+  * @note   FR_NO_FILE 之外的错误（掉线、卷失效、超时）都不是“已占用”，
+  *         否则卡掉线时会逐个编号做数千次必然失败的 f_stat。
   */
-static bool App_FileExists(void *ctx, const char *name)
+static record_store_name_status_t App_FileExists(void *ctx, const char *name)
 {
 	FILINFO fno;
 	FRESULT fr;
@@ -129,19 +132,19 @@ static bool App_FileExists(void *ctx, const char *name)
 	(void)ctx;
 	if (name == 0)
 	{
-		return true;
+		return RECORD_STORE_NAME_TAKEN;
 	}
 
 	fr = f_stat(name, &fno);
 	if (fr == FR_OK)
 	{
-		return true;
+		return RECORD_STORE_NAME_TAKEN;
 	}
 	if (fr == FR_NO_FILE)
 	{
-		return false;
+		return RECORD_STORE_NAME_FREE;
 	}
-	return true;
+	return RECORD_STORE_NAME_ERROR;
 }
 
 /**
@@ -209,7 +212,9 @@ static bool App_StartRecording(uint32_t now_ms)
 
 	if (!record_store_pick_filename(App_FileExists, 0, name, sizeof(name), &number))
 	{
+		/* 编号用尽，或扫描时卡掉线/卷失效；下次开始记录前重新初始化卡。 */
 		s_sd_write_error = 1u;
+		s_sd_mounted = 0u;
 		return false;
 	}
 
@@ -258,6 +263,20 @@ static void App_CloseRecordFile(void)
 	if (s_sd_write_error != 0u)
 	{
 		s_sd_mounted = 0u;		/* 下次开始记录前重新初始化卡 */
+	}
+}
+
+/**
+  * @brief  存储卡状态文本（2 字符），与蓝牙状态帧共用同一优先级。
+  * @note   写失败优先于未挂载：卡满/写超时时显示 ER，而不是误报无卡 NO。
+  */
+static const char *App_SdStatusText(void)
+{
+	switch (record_store_sd_state(s_sd_mounted != 0u, s_sd_write_error != 0u))
+	{
+		case SD_ERROR:   return "ER";
+		case SD_IDLE:    return "OK";
+		default:         return "NO";
 	}
 }
 
@@ -656,8 +675,8 @@ int main(void)
 			st.lead_off = ecg_pipeline_lead_off() ? 1u : 0u;
 			st.recording = record_store_active() ? 1u : 0u;
 			st.alarm = (uint8_t)alarm_state();
-			st.sd_state = (uint8_t)((s_sd_mounted == 0u) ? SD_NO_CARD :
-			                        ((s_sd_write_error != 0u) ? SD_ERROR : SD_IDLE));
+			st.sd_state = (uint8_t)record_store_sd_state(s_sd_mounted != 0u,
+			                                             s_sd_write_error != 0u);
 			(void)ble_link_queue_status(&st, false);
 		}
 
@@ -702,8 +721,7 @@ int main(void)
 					}
 					else
 					{
-						sd = (s_sd_mounted == 0u) ? "NO" :
-						     ((s_sd_write_error != 0u) ? "ER" : "OK");
+						sd = App_SdStatusText();
 						(void)memcpy(line3, "ADC:OK SD:", 10u);
 						(void)memcpy(&line3[10], sd, 2u);
 					}
@@ -716,7 +734,7 @@ int main(void)
 				}
 				else
 				{
-					sd = (s_sd_mounted == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
+					sd = App_SdStatusText();
 					switch (alarm_state())
 					{
 						case ALARM_HIGH:     alm = "HIGH"; break;
