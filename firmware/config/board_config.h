@@ -127,4 +127,10 @@ typedef enum {
 #define BOARD_FEATURE_BLE               1
 #define BOARD_FEATURE_OLED              1
 
+/* 50 Hz 工频陷波（T-014）。默认开启；置 0 后 ADC 采样路径与加入滤波前完全一致。
+ * 用 #ifndef 包住，便于主机测试用 -DBOARD_FEATURE_ECG_NOTCH=0 验证关闭路径。 */
+#ifndef BOARD_FEATURE_ECG_NOTCH
+#define BOARD_FEATURE_ECG_NOTCH         1
+#endif
+
 #endif /* BOARD_CONFIG_H */

@@ -11,6 +11,12 @@
 #include "board_config.h"
 #include "ad8232_scale.h"
 #include "ecg_pipeline.h"
+#include "ecg_notch.h"
+
+/* 陷波模块的采样率必须与板级采样率一致，否则中心频率会偏离 50 Hz。 */
+#if (BOARD_FEATURE_ECG_NOTCH != 0) && (ECG_NOTCH_FS_HZ != BOARD_ECG_SAMPLE_RATE_HZ)
+#error "ECG_NOTCH_FS_HZ must equal BOARD_ECG_SAMPLE_RATE_HZ"
+#endif
 
 /* ADC 校准最长等待循环数（72 MHz 下远大于校准所需时间，避免死等硬件）。 */
 #define AD8232_CAL_TIMEOUT      1000000u
@@ -188,6 +194,10 @@ ad8232_status_t AD8232_Init(void)
 	AD8232_GpioInit();
 	AD8232_NvicInit();
 
+#if (BOARD_FEATURE_ECG_NOTCH != 0)
+	ecg_notch_init();
+#endif
+
 	status = AD8232_AdcInit();
 	if (status != AD8232_OK)
 	{
@@ -281,6 +291,11 @@ void AD8232_IsrSample(void)
 	code = (uint16_t)(ADC_GetConversionValue(ADC1) & 0x0FFFu);
 	uv = AD8232_CodeToUv(code);
 	saturated = AD8232_IsSaturated(code);
+
+#if (BOARD_FEATURE_ECG_NOTCH != 0)
+	/* 50 Hz 陷波放在入环之前：屏幕、心率、蓝牙、存储卡都使用滤波后的信号。 */
+	uv = ecg_notch_process(uv);
+#endif
 
 	ecg_pipeline_note_lead_off(AD8232_ReadLeadOffRaw() != 0u);
 	(void)ecg_pipeline_push_uv_from_isr(uv, saturated != 0u);
