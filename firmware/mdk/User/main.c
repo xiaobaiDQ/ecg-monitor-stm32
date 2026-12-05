@@ -13,7 +13,8 @@
  * 已知限制（写入 tasks/T-004.md 验证记录）：
  *  - HC-08 为轮询发送（DMA 留 TODO），74 B 波形帧约阻塞 6.4 ms，期间会丢失
  *    少量样本；接入 DMA 后消除。
- *  - SD 仅扇区级读写，未挂载 FatFs；记录写入从块 2048 起，仅供 bring-up。
+ *  - 记录改为 FatFs 文件（ECG0001.ECG 起，64 B 文件头 + 512 B 数据块），
+ *    每 4 个数据块 f_sync 一次；卡须为 FAT32。
  *  - AD8232 输出中点、模块增益、LO-/LO+ 有效电平均待实测/标定。
  */
 #include "stm32f10x.h"
@@ -22,6 +23,7 @@
 
 #include "Delay.h"
 #include "board_config.h"
+#include "ff.h"
 
 #include "OLED.h"
 #include "AD8232.h"
@@ -44,9 +46,6 @@
 #define ALARM_EVAL_PERIOD_MS    2000u
 #define STATUS_FRAME_PERIOD_MS  1000u
 
-/* 未挂载 FatFs 前的原始记录起点：跳过引导扇区与 FAT 区，仅用于 bring-up */
-#define SD_RAW_START_BLOCK      2048u
-
 /* 显示界面：暂无按键模块，按固定顺序每 BOARD_UI_PAGE_ROTATE_MS 自动轮换。
  * 顺序：运行状态页 → 波形页 → 开机自检页 → 循环。 */
 #define UI_PAGE_STATUS          0u
@@ -59,9 +58,12 @@
 
 static uint8_t  s_tx_frame[BLE_LINK_MAX_FRAME_BYTES];
 
-static uint8_t  s_sector_buf[SD_BLOCK_SIZE];
-static uint16_t s_sector_fill;
-static uint32_t s_sd_next_block;
+/* 记录文件状态：FatFs 文件对象 + 是否已挂载 + 写失败标志。 */
+static FATFS    s_fs;
+static FIL      s_record_file;
+static uint8_t  s_record_file_open;
+static uint32_t s_record_data_blocks;   /* 已写数据块数（不含文件头） */
+static uint8_t  s_sd_mounted;
 static uint8_t  s_sd_write_error;
 
 /* LCD 缓存，避免每 100 ms 全屏重绘 */
@@ -80,8 +82,11 @@ static uint8_t  s_ui_page = UI_PAGE_STATUS;
 static uint8_t  s_ui_page_dirty;
 static uint32_t s_ui_page_since_ms;
 
-static bool SD_RawWrite(void *ctx, const uint8_t *data, uint32_t len);
-static void SD_RawFlush(void);
+static bool SD_FileWrite(void *ctx, const uint8_t *data, uint32_t len);
+static uint8_t App_MountSd(void);
+static bool App_FileExists(void *ctx, const char *name);
+static bool App_StartRecording(uint32_t now_ms);
+static void App_CloseRecordFile(void);
 static void Display_ShowPageFrame(uint8_t page);
 static void Display_UpdateHr(uint16_t hr_x10, bool valid);
 static void Display_UpdateStatus(const char *line3);
@@ -90,38 +95,90 @@ static void Display_DrawWavePage(uint16_t hr_x10, bool hr_valid);
 static void App_HandleKey(uint8_t key, uint32_t now_ms);
 
 /**
-  * @brief  记录层写回调：把 64 B 文件头 / 512 B 数据块拼成整扇区后写入 SD。
-  * @note   未挂载 FatFs，直接覆盖块 2048 起的扇区，仅供 bring-up 验证。
+  * @brief  FatFs 挂载（失败时清空挂载标志，下次记录前会重试）。
+  * @note   f_mount(..., 1) 内部会调用 disk_initialize → SD_Init，完成卡识别；
+  *         因此这里不再单独调用 SD_Init，避免重复初始化。
+  * @retval 1 已挂载；0 无卡、卡不可识别或文件系统挂载失败。
   */
-static bool SD_RawWrite(void *ctx, const uint8_t *data, uint32_t len)
+static uint8_t App_MountSd(void)
 {
+	if (s_sd_mounted != 0u)
+	{
+		/* 先解除上次挂载，避免卡换过之后仍引用旧卷。 */
+		(void)f_mount(0, "", 0);
+		s_sd_mounted = 0u;
+	}
+
+	if (f_mount(&s_fs, "", 1) != FR_OK)
+	{
+		return 0u;
+	}
+
+	s_sd_mounted = 1u;
+	return 1u;
+}
+
+/**
+  * @brief  FatFs 文件是否已存在；无法确认时按“占用”处理，避免覆盖旧记录。
+  */
+static bool App_FileExists(void *ctx, const char *name)
+{
+	FILINFO fno;
+	FRESULT fr;
+
+	(void)ctx;
+	if (name == 0)
+	{
+		return true;
+	}
+
+	fr = f_stat(name, &fno);
+	if (fr == FR_OK)
+	{
+		return true;
+	}
+	if (fr == FR_NO_FILE)
+	{
+		return false;
+	}
+	return true;
+}
+
+/**
+  * @brief  记录层写回调：把 64 B 文件头 / 512 B 数据块写入 FatFs 文件。
+  * @note   每写满 BOARD_RECORD_SYNC_BLOCK_COUNT（4）个数据块同步一次；
+  *         文件头（64 B）不计入同步块数。任何失败都置错误并停止记录。
+  */
+static bool SD_FileWrite(void *ctx, const uint8_t *data, uint32_t len)
+{
+	UINT written = 0u;
+	FRESULT fr;
+
 	(void)ctx;
 
-	if ((data == 0) || (SD_IsReady() == 0u))
+	if ((s_record_file_open == 0u) || (data == 0) || (len == 0u))
 	{
 		s_sd_write_error = 1u;
 		return false;
 	}
 
-	while (len > 0u)
+	fr = f_write(&s_record_file, data, (UINT)len, &written);
+	if ((fr != FR_OK) || (written != (UINT)len))
 	{
-		uint16_t space = (uint16_t)(SD_BLOCK_SIZE - s_sector_fill);
-		uint16_t chunk = (len < (uint32_t)space) ? (uint16_t)len : space;
+		s_sd_write_error = 1u;
+		return false;
+	}
 
-		memcpy(&s_sector_buf[s_sector_fill], data, chunk);
-		s_sector_fill = (uint16_t)(s_sector_fill + chunk);
-		data += chunk;
-		len -= chunk;
-
-		if (s_sector_fill == (uint16_t)SD_BLOCK_SIZE)
+	if (len == (uint32_t)RECORD_STORE_BLOCK_BYTES)
+	{
+		s_record_data_blocks++;
+		if ((s_record_data_blocks % (uint32_t)BOARD_RECORD_SYNC_BLOCK_COUNT) == 0u)
 		{
-			if (SD_WriteBlock(s_sd_next_block, s_sector_buf) != SD_OK)
+			if (f_sync(&s_record_file) != FR_OK)
 			{
 				s_sd_write_error = 1u;
 				return false;
 			}
-			s_sd_next_block++;
-			s_sector_fill = 0u;
 		}
 	}
 
@@ -129,23 +186,79 @@ static bool SD_RawWrite(void *ctx, const uint8_t *data, uint32_t len)
 }
 
 /**
-  * @brief  把未满的扇区补 0xFF 后写出（停止记录时调用）。
+  * @brief  开始记录：确保卡已挂载，从 ECG0001.ECG 起找未占用编号并新建文件。
+  * @note   先打开文件，再由 record_store_start 写 64 B 文件头；任一步失败
+  *         都会关闭并删除半成品文件，界面通过 s_sd_write_error 提示。
   */
-static void SD_RawFlush(void)
+static bool App_StartRecording(uint32_t now_ms)
 {
-	if ((s_sector_fill == 0u) || (SD_IsReady() == 0u))
+	char name[RECORD_STORE_NAME_BYTES];
+	uint32_t number = 0u;
+	FRESULT fr;
+
+	s_sd_write_error = 0u;
+
+	if (s_sd_mounted == 0u)
 	{
-		return;
+		if (App_MountSd() == 0u)
+		{
+			s_sd_write_error = 1u;
+			return false;
+		}
 	}
 
-	memset(&s_sector_buf[s_sector_fill], 0xFF, (size_t)(SD_BLOCK_SIZE - s_sector_fill));
-	if (SD_WriteBlock(s_sd_next_block, s_sector_buf) != SD_OK)
+	if (!record_store_pick_filename(App_FileExists, 0, name, sizeof(name), &number))
 	{
 		s_sd_write_error = 1u;
-		return;
+		return false;
 	}
-	s_sd_next_block++;
-	s_sector_fill = 0u;
+
+	fr = f_open(&s_record_file, name, FA_CREATE_NEW | FA_WRITE);
+	if (fr != FR_OK)
+	{
+		s_sd_write_error = 1u;
+		s_sd_mounted = 0u;		/* 卡可能已拔出，下次强制重新初始化 */
+		return false;
+	}
+
+	s_record_file_open = 1u;
+	s_record_data_blocks = 0u;
+
+	if (!record_store_start(now_ms))
+	{
+		(void)f_close(&s_record_file);
+		s_record_file_open = 0u;
+		(void)f_unlink(name);
+		s_sd_write_error = 1u;
+		return false;
+	}
+
+	return true;
+}
+
+/**
+  * @brief  关闭当前记录文件：同步并关闭；失败时保留 SD 错误标志。
+  */
+static void App_CloseRecordFile(void)
+{
+	if (s_record_file_open != 0u)
+	{
+		if (f_sync(&s_record_file) != FR_OK)
+		{
+			s_sd_write_error = 1u;
+		}
+		if (f_close(&s_record_file) != FR_OK)
+		{
+			s_sd_write_error = 1u;
+		}
+		s_record_file_open = 0u;
+	}
+	s_record_data_blocks = 0u;
+
+	if (s_sd_write_error != 0u)
+	{
+		s_sd_mounted = 0u;		/* 下次开始记录前重新初始化卡 */
+	}
 }
 
 /**
@@ -377,21 +490,15 @@ static void App_HandleKey(uint8_t key, uint32_t now_ms)
 	}
 	else if (key == 2u)
 	{
-		if (record_store_active())
+		if (record_store_active() || (s_record_file_open != 0u))
 		{
+			/* 先写出尾块，再同步关闭文件，保证电脑上能看到完整 .ECG。 */
 			(void)record_store_stop();
-			SD_RawFlush();
-		}
-		else if (SD_IsReady() != 0u)
-		{
-			s_sd_write_error = 0u;
-			s_sector_fill = 0u;
-			s_sd_next_block = SD_RAW_START_BLOCK;
-			(void)record_store_start(now_ms);
+			App_CloseRecordFile();
 		}
 		else
 		{
-			s_sd_write_error = 1u;
+			(void)App_StartRecording(now_ms);
 		}
 	}
 	else if (key == 3u)
@@ -440,7 +547,7 @@ int main(void)
 	hr_detector_init();
 	ble_link_init();
 	alarm_init();
-	(void)record_store_init(SD_RawWrite, 0);
+	(void)record_store_init(SD_FileWrite, 0);
 	hr_x10 = ECG_HR_INVALID;
 	hr_valid = false;
 
@@ -454,10 +561,17 @@ int main(void)
 	}
 	OLED_ShowString(3, 2, (afe_ok != 0u) ? "ADC OK      " : "ADC ERR     ");
 
-	sd_ok = (SD_Init() == SD_OK) ? 1u : 0u;
+	sd_ok = App_MountSd();
 	if (afe_ok != 0u)
 	{
-		OLED_ShowString(3, 2, (sd_ok != 0u) ? "SD OK       " : "SD NOCARD   ");
+		if (sd_ok != 0u)
+		{
+			OLED_ShowString(3, 2, "SD OK       ");
+		}
+		else
+		{
+			OLED_ShowString(3, 2, (SD_IsReady() != 0u) ? "SD NOFAT    " : "SD NOCARD   ");
+		}
 	}
 
 	HC08_Init();
@@ -466,8 +580,6 @@ int main(void)
 	LED_Init();
 	Delay_ms(300u);
 
-	s_sector_fill = 0u;
-	s_sd_next_block = SD_RAW_START_BLOCK;
 	s_sd_write_error = 0u;
 
 	/* 界面轮换从主循环计时；开机页就是状态页框架，无需再次整屏重画 */
@@ -511,6 +623,13 @@ int main(void)
 			}
 		}
 
+		/* 2b) 写卡失败后 record_store 会自动停录；关闭文件并保留错误提示。 */
+		if ((s_record_file_open != 0u) && !record_store_active())
+		{
+			s_sd_write_error = 1u;
+			App_CloseRecordFile();
+		}
+
 		/* 3) 缓冲溢出：丢弃的样本会破坏 RR 间期，重置心率算法 */
 		if (ecg_pipeline_take_overflow_flag())
 		{
@@ -540,7 +659,7 @@ int main(void)
 			st.lead_off = ecg_pipeline_lead_off() ? 1u : 0u;
 			st.recording = record_store_active() ? 1u : 0u;
 			st.alarm = (uint8_t)alarm_state();
-			st.sd_state = (uint8_t)((SD_IsReady() == 0u) ? SD_NO_CARD :
+			st.sd_state = (uint8_t)((s_sd_mounted == 0u) ? SD_NO_CARD :
 			                        ((s_sd_write_error != 0u) ? SD_ERROR : SD_IDLE));
 			(void)ble_link_queue_status(&st, false);
 		}
@@ -594,7 +713,7 @@ int main(void)
 					}
 					else
 					{
-						sd = (SD_IsReady() == 0u) ? "NO" :
+						sd = (s_sd_mounted == 0u) ? "NO" :
 						     ((s_sd_write_error != 0u) ? "ER" : "OK");
 						(void)memcpy(line3, "ADC:OK SD:", 10u);
 						(void)memcpy(&line3[10], sd, 2u);
@@ -608,7 +727,7 @@ int main(void)
 				}
 				else
 				{
-					sd = (SD_IsReady() == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
+					sd = (s_sd_mounted == 0u) ? "NO" : ((s_sd_write_error != 0u) ? "ER" : "OK");
 					switch (alarm_state())
 					{
 						case ALARM_HIGH:     alm = "HIGH"; break;
