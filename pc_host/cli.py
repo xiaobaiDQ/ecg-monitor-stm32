@@ -7,9 +7,11 @@ Examples::
     python -m pc_host mock --seconds 10 --out-csv mock.csv --fragment
     python -m pc_host ble --name-prefix HC-08 --duration 30 --out-csv live.csv
     python -m pc_host ble --mock --seconds 5
+    python -m pc_host gui
 
-Only ``ble`` needs the optional ``bleak`` dependency; ``sd2csv``, ``inspect``
-and ``mock`` run on the standard library alone.
+Only ``ble`` needs the optional ``bleak`` dependency; ``gui`` additionally needs
+PySide6 + pyqtgraph, while ``sd2csv``, ``inspect`` and ``mock`` run on the
+standard library alone.
 """
 
 from __future__ import annotations
@@ -179,6 +181,29 @@ def _cmd_ble(args) -> int:
     return 0
 
 
+def _cmd_gui(args) -> int:
+    from .gui import run_gui
+
+    try:
+        return run_gui(
+            source=args.source,
+            name_prefix=args.name_prefix,
+            scan_timeout_s=args.scan_timeout,
+            open_ecg=args.open_ecg,
+            screenshot=args.screenshot,
+            screenshot_delay=args.screenshot_delay,
+            exit_after=args.exit_after,
+        )
+    except ImportError as exc:
+        print(
+            "图形界面依赖缺失：%s\n"
+            "请在仓库虚拟环境中执行：python -m pip install -r pc_host/requirements.txt"
+            % exc,
+            file=sys.stderr,
+        )
+        return 2
+
+
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
@@ -233,6 +258,23 @@ def build_parser() -> argparse.ArgumentParser:
                      help="largest mock fragment size (default 20)")
     ble.add_argument("--seed", type=int, default=42, help="fragment RNG seed")
     ble.set_defaults(func=_cmd_ble)
+
+    gui = subparsers.add_parser("gui", help="open the desktop waveform demo")
+    gui.add_argument("--source", choices=("mock", "ble"), default="mock",
+                     help="initial data source (default mock)")
+    gui.add_argument("--name-prefix", default="HC-08",
+                     help="BLE device name prefix (default HC-08)")
+    gui.add_argument("--scan-timeout", type=float, default=10.0,
+                     help="BLE scan timeout in seconds (default 10)")
+    gui.add_argument("--open-ecg", default=None,
+                     help="open a .ECG file for playback at startup")
+    gui.add_argument("--screenshot", default=None,
+                     help="save one window screenshot to this PNG and keep running")
+    gui.add_argument("--screenshot-delay", type=float, default=2.0,
+                     help="seconds to wait before --screenshot (default 2)")
+    gui.add_argument("--exit-after", type=float, default=None,
+                     help="quit automatically after N seconds (default: never)")
+    gui.set_defaults(func=_cmd_gui)
 
     return parser
 
