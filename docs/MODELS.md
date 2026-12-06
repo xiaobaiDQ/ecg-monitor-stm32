@@ -2,7 +2,7 @@
 
 > 本文件把抽象档位（L1/L2/L3）映射到**当前所选执行器（Claude Code / Codex / Antigravity / OpenCode / Orca Bot 等）实际可用**的模型。
 > 其他文件（AGENTS.md、roles/、任务卡）只写档位，不写具体模型名，换订阅或模型更新时只改本文件。
-> 维护者：GM（L1）。状态：**已初始化（2026-11-26）**。
+> 维护者：GM（L1）。状态：**已同步最新流程（2026-12-06）**。
 
 ## 初始化流程（GM 执行，项目开始前或更换订阅/执行器后重做）
 1. 按当前使用的执行器查询真实可用模型：**严禁凭记忆编造模型名**。
@@ -15,7 +15,7 @@
 ## 选型标准（按能力特征挑，不按名字）
 | 档位 | 用途 | 挑选特征 | 优先级 |
 |---|---|---|---|
-| **L1 深度推理** `tier-1-reasoning` | GM、Architect、Evolver（旁路复盘/Skill 提炼）、QA 核心审查、熔断后的疑难修复 | 本机最强的旗舰/推理（thinking / reasoning / pro / opus 一类）模型 | 质量 > 成本 |
+| **L1 深度推理** `tier-1-reasoning` | GM、Architect、专职 QA（审查官）、PM（上游产品）、UI/视觉设计师、熔断后的疑难修复 | 本机最强的旗舰/推理（thinking / reasoning / pro / opus 一类）模型 | 质量 > 成本 |
 | **L2 业务编码** `tier-2-coding` | Backend、Frontend 按契约写代码与测试 | 编码能力强、性价比高的中档模型（sonnet / flash / V3 / codex 中档一类） | 性价比 |
 | **L3 极速轻量** `tier-3-fast` | 样式文案微调、Mock 数据、格式修复、机械重构 | 最便宜最快的小模型（haiku / flash-lite / mini 一类） | 成本 / 速度 |
 
@@ -26,8 +26,8 @@
 ## 当前映射（由 GM 填写）
 | 档位 | 执行器 / 主选模型（OpenCode 填 provider/model） | 备选 | 备注 |
 |---|---|---|---|
-| L1 | Orca Bot 绑定：`OPC总经理—老白`（antigravity）、`架构师—老鲸`（opencode2）、`进化工程师—老谢`（codex，固定 `deepseek_V4PRO`） | — | 统筹拆单、技术契约、红灯方案与独立 QA |
-| L2 | Orca Bot 绑定：`嵌入式工程师—老芯`（opencode2）、`后端工程师—小章`（opencode2）、`前端工程师—小于`（opencode2）、`3D建模工程师—小匠`（codex，固定 `k3_JM`） | — | STM32 固件开发、Python/bleak 上位机与解析工具、按需 3D 结构 |
+| L1 | Orca Bot 绑定：`OPC总经理—老白`（antigravity）、`架构师—老鲸`（antigravity）、`审查官—老包`（opencode2）、`产品经理—发财`（opencode2）、`UI设计师`（codex） | — | 统筹拆单、技术契约、红灯方案、专职独立盲审、上游 PRD 与全局视觉设计 |
+| L2 | Orca Bot 绑定：`嵌入式工程师—老芯`（opencode2）、`后端工程师—小章`（opencode2）、`前端工程师—小于`（opencode2）、`3D建模工程师—小匠`（codex，按项目指定可用窗口） | — | STM32 固件开发、Python/PySide6 上位机与解析工具、按需 3D 外壳建模 |
 | L3 | Orca Bot 绑定：`小伙计—小豹`（opencode2） | — | 只读探路、文档整理、轻量脚本与绿灯杂活 |
 
 ## 启动方式（OpenCode）
